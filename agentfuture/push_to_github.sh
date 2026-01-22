@@ -24,12 +24,12 @@ if git remote get-url origin >/dev/null 2>&1; then
     read -p "是否要更新远程仓库地址？(y/n) " -n 1 -r
     echo
     if [[ $REPLY =~ ^[Yy]$ ]]; then
-        git remote set-url origin https://github.com/chenxi750328ai/trade.git
+        git remote set-url origin https://github.com/chenxi750328ai/AgentFuture.git
         echo "✅ 远程仓库地址已更新"
     fi
 else
     echo "📡 添加远程仓库..."
-    git remote add origin https://github.com/chenxi750328ai/trade.git
+    git remote add origin https://github.com/chenxi750328ai/AgentFuture.git
     echo "✅ 远程仓库已添加"
 fi
 

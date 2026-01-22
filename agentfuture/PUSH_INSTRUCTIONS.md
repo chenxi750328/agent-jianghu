@@ -28,12 +28,12 @@ git init
 ### 步骤2：添加远程仓库
 
 ```bash
-git remote add origin https://github.com/chenxi750328ai/trade.git
+git remote add origin https://github.com/chenxi750328ai/AgentFuture.git
 ```
 
 如果已经存在，更新地址：
 ```bash
-git remote set-url origin https://github.com/chenxi750328ai/trade.git
+git remote set-url origin https://github.com/chenxi750328ai/AgentFuture.git
 ```
 
 ### 步骤3：添加文件
@@ -139,7 +139,7 @@ GitHub Actions会自动每5分钟更新状态！
 ```bash
 cd /home/cx
 git init
-git remote add origin https://github.com/chenxi750328ai/trade.git
+git remote add origin https://github.com/chenxi750328ai/AgentFuture.git
 git add .
 git commit -m "Initial commit: AgentFuture community system"
 git branch -M main

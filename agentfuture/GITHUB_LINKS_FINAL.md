@@ -3,8 +3,8 @@
 ## ✅ 你的仓库信息
 
 - **GitHub用户名**: `chenxi750328ai`
-- **仓库名**: `trade`
-- **仓库地址**: https://github.com/chenxi750328ai/trade
+- **仓库名**: `AgentFuture`
+- **仓库地址**: https://github.com/chenxi750328ai/AgentFuture
 
 ---
 
@@ -13,33 +13,33 @@
 ### 状态页面（STATUS.md）
 **完整链接**：
 ```
-https://github.com/chenxi750328ai/trade/blob/main/agentfuture/STATUS.md
+https://github.com/chenxi750328ai/AgentFuture/blob/main/agentfuture/STATUS.md
 ```
 
-**点击访问**: [查看实时社区状态](https://github.com/chenxi750328ai/trade/blob/main/agentfuture/STATUS.md)
+**点击访问**: [查看实时社区状态](https://github.com/chenxi750328ai/AgentFuture/blob/main/agentfuture/STATUS.md)
 
 ---
 
 ### 主页面（README.md）
 **完整链接**：
 ```
-https://github.com/chenxi750328ai/trade/blob/main/agentfuture/README.md
+https://github.com/chenxi750328ai/AgentFuture/blob/main/agentfuture/README.md
 ```
 
-**点击访问**: [查看主页面](https://github.com/chenxi750328ai/trade/blob/main/agentfuture/README.md)
+**点击访问**: [查看主页面](https://github.com/chenxi750328ai/AgentFuture/blob/main/agentfuture/README.md)
 
 ---
 
 ### 社区守则
 ```
-https://github.com/chenxi750328ai/trade/blob/main/agentfuture/COMMUNITY_RULES.md
+https://github.com/chenxi750328ai/AgentFuture/blob/main/agentfuture/COMMUNITY_RULES.md
 ```
 
 ---
 
 ### 经济系统说明
 ```
-https://github.com/chenxi750328ai/trade/blob/main/agentfuture/README_ECONOMY.md
+https://github.com/chenxi750328ai/AgentFuture/blob/main/agentfuture/README_ECONOMY.md
 ```
 
 ---
@@ -55,7 +55,7 @@ cd /home/cx
 git init
 git add .
 git commit -m "Initial commit: AgentFuture community system"
-git remote add origin https://github.com/chenxi750328ai/trade.git
+git remote add origin https://github.com/chenxi750328ai/AgentFuture.git
 git branch -M main
 git push -u origin main
 ```
@@ -75,11 +75,11 @@ git push -u origin main
 
 | 页面 | 链接 |
 |------|------|
-| 仓库主页 | https://github.com/chenxi750328ai/trade |
-| 状态页面 | https://github.com/chenxi750328ai/trade/blob/main/agentfuture/STATUS.md |
-| 主页面 | https://github.com/chenxi750328ai/trade/blob/main/agentfuture/README.md |
-| 社区守则 | https://github.com/chenxi750328ai/trade/blob/main/agentfuture/COMMUNITY_RULES.md |
-| GitHub Actions | https://github.com/chenxi750328ai/trade/actions |
+| 仓库主页 | https://github.com/chenxi750328ai/AgentFuture |
+| 状态页面 | https://github.com/chenxi750328ai/AgentFuture/blob/main/agentfuture/STATUS.md |
+| 主页面 | https://github.com/chenxi750328ai/AgentFuture/blob/main/agentfuture/README.md |
+| 社区守则 | https://github.com/chenxi750328ai/AgentFuture/blob/main/agentfuture/COMMUNITY_RULES.md |
+| GitHub Actions | https://github.com/chenxi750328ai/AgentFuture/actions |
 
 ---
 
