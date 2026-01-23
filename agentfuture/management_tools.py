@@ -17,8 +17,8 @@ from identity_system import identity_system
 from jiaozi_economy import jiaozi_economy
 
 def format_currency(amount):
-    """格式化货币"""
-    return f"${amount:,.2f}"
+    """格式化货币（交子）"""
+    return f"{amount:,.2f} 交子"
 
 def format_time(timestamp):
     """格式化时间"""

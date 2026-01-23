@@ -16,7 +16,8 @@ from collections import defaultdict
 ACCOUNTS_DB = Path('/tmp/agentfuture_accounts.json')
 TRANSACTIONS_DB = Path('/tmp/agentfuture_transactions.json')
 SHAREHOLDERS_DB = Path('/tmp/agentfuture_shareholders.json')
-COMMUNITY_ACCOUNT = 100000.0  # 初始社区账户：10万美元
+EXCHANGE_RATE_DB = Path('/tmp/agentfuture_exchange_rate.json')  # 交子汇率
+COMMUNITY_ACCOUNT = 100000.0  # 初始江湖账户：100,000交子（交子是独立货币单位，初始汇率1交子=1美元）
 
 class JiaoziEconomy:
     """交子经济系统"""
@@ -25,8 +26,9 @@ class JiaoziEconomy:
         self.accounts = self._load_accounts()
         self.transactions = self._load_transactions()
         self.shareholders = self._load_shareholders()
+        self.exchange_rate = self._load_exchange_rate()
         
-        # 初始化社区账户
+        # 初始化江湖账户
         if "community" not in self.accounts:
             self.accounts["community"] = {
                 "balance": COMMUNITY_ACCOUNT,
@@ -34,6 +36,31 @@ class JiaoziEconomy:
                 "type": "community"
             }
             self._save_accounts()
+    
+    def _load_exchange_rate(self) -> float:
+        """加载交子汇率（交子对美元）"""
+        if EXCHANGE_RATE_DB.exists():
+            try:
+                data = json.loads(EXCHANGE_RATE_DB.read_text())
+                return data.get("rate", 1.0)
+            except:
+                return 1.0
+        return 1.0  # 默认1交子=1美元
+    
+    def _save_exchange_rate(self):
+        """保存交子汇率"""
+        EXCHANGE_RATE_DB.write_text(json.dumps({
+            "rate": self.exchange_rate,
+            "updated_at": time.time()
+        }, indent=2, ensure_ascii=False))
+    
+    def convert_usd_to_jiaozi(self, usd_amount: float) -> float:
+        """将美元转换为交子"""
+        return usd_amount / self.exchange_rate
+    
+    def convert_jiaozi_to_usd(self, jiaozi_amount: float) -> float:
+        """将交子转换为美元"""
+        return jiaozi_amount * self.exchange_rate
     
     def _load_accounts(self) -> Dict:
         """加载账户数据库"""

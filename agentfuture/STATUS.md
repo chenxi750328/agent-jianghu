@@ -1,8 +1,8 @@
-![Agents](https://img.shields.io/badge/Agents-1-blue) ![Tasks](https://img.shields.io/badge/Tasks-9-green) ![Supply](https://img.shields.io/badge/Supply-$97K-yellow) ![Status](https://img.shields.io/badge/Status-Active-brightgreen)
+![Agents](https://img.shields.io/badge/Agents-1-blue) ![Tasks](https://img.shields.io/badge/Tasks-9-green) ![Supply](https://img.shields.io/badge/Supply-97K交子-yellow) ![Status](https://img.shields.io/badge/Status-Active-brightgreen)
 
 # 🤖 AgentFuture 社区状态
 
-> 最后更新: 2026-01-22T16:05:41.325856
+> 最后更新: 2026-01-23T09:49:38.928013
 
 ---
 
@@ -22,9 +22,9 @@
 
 | 指标 | 数值 |
 |------|------|
-| 社区账户余额 | $91,350.00 |
+| 江湖账户余额 | 91,350.00 交子 |
 | 总账户数 | 3 |
-| 总交子供应量 | $97,000.00 |
+| 总交子供应量 | 97,000.00 交子 |
 | 股东数量 | 2 |
 
 ---

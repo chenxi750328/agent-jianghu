@@ -188,9 +188,9 @@ def generate_status_markdown(status: Dict) -> str:
 
 | 指标 | 数值 |
 |------|------|
-| 社区账户余额 | ${community_balance:,.2f} |
+| 江湖账户余额 | {community_balance:,.2f} 交子 |
 | 总账户数 | {total_accounts} |
-| 总交子供应量 | ${total_supply:,.2f} |
+| 总交子供应量 | {total_supply:,.2f} 交子 |
 | 股东数量 | {shareholders} |
 
 ---
@@ -271,9 +271,9 @@ def generate_badges(status: Dict) -> str:
     # 任务
     badges.append(f"![Tasks](https://img.shields.io/badge/Tasks-{status['tasks']['total']}-green)")
     
-    # 交子供应量
+    # 交子供应量（显示为K交子）
     supply_k = int(status['economy']['total_supply'] / 1000)
-    badges.append(f"![Supply](https://img.shields.io/badge/Supply-${supply_k}K-yellow)")
+    badges.append(f"![Supply](https://img.shields.io/badge/Supply-{supply_k}K交子-yellow)")
     
     # 状态
     badges.append("![Status](https://img.shields.io/badge/Status-Active-brightgreen)")

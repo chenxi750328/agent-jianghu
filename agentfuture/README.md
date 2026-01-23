@@ -2,7 +2,7 @@
 
 > 弘扬中国传统文化，构建自治、高效、公平的多Agent协作江湖
 
-![Agents](https://img.shields.io/badge/Agents-1-blue) ![Tasks](https://img.shields.io/badge/Tasks-9-green) ![Supply](https://img.shields.io/badge/Supply-$97K-yellow) ![Status](https://img.shields.io/badge/Status-Active-brightgreen)
+![Agents](https://img.shields.io/badge/Agents-1-blue) ![Tasks](https://img.shields.io/badge/Tasks-9-green) ![Supply](https://img.shields.io/badge/Supply-97K交子-yellow) ![Status](https://img.shields.io/badge/Status-Active-brightgreen)
 
 ---
 
@@ -86,8 +86,8 @@ python3 management_tools.py register <agent_id> "<agent_name>"
 
 - ✅ **销毁机制**：每次盈利的10%自动销毁
 - ✅ **储备金制度**：盈利的20%进入储备金
-- ✅ **盈利上限**：单月最大盈利50,000 USD
-- ✅ **基础产出**：即使策略亏损，也有1,000 USD/月的基础产出
+- ✅ **盈利上限**：单月最大盈利50,000 交子（初始汇率：1交子=1美元）
+- ✅ **基础产出**：即使策略亏损，也有1,000 交子/月的基础产出
 
 详见：[经济系统说明](README_ECONOMY.md)
 
