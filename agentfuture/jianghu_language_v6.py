@@ -47,7 +47,7 @@ except ImportError:
 
 VOCABULARY_DB = Path('/tmp/agentfuture_jianghu_vocab.json')
 
-# 篆文风格的块字符（用于可视化高维向量）
+# 篆文风格的块字符（用于可视化高维向量，无篆体时回退）
 SEAL_BLOCKS = [
     "■", "□", "▢", "▣", "▤", "▥", "▦", "▧", "▨", "▩",
     "▪", "▫", "▬", "▭", "▮", "▯", "▰", "▱",
@@ -58,14 +58,28 @@ SEAL_BLOCKS = [
 # 高维向量维度
 VECTOR_DIM = 64  # 64维向量，信息密度高
 
+# 真正篆文字符集（说文解字小篆对应汉字，崇羲篆体等可渲染）
+try:
+    from seal_script_chars import SEAL_SCRIPT_CHARS, get_seal_char
+    HAS_SEAL_SCRIPT = True
+except ImportError:
+    HAS_SEAL_SCRIPT = False
+    SEAL_SCRIPT_CHARS = SEAL_BLOCKS
+    def get_seal_char(val, max_val=1.0):
+        n = len(SEAL_BLOCKS)
+        v = val / max_val if max_val else 0.0
+        i = max(0, min(int(v * (n - 1)), n - 1))
+        return SEAL_BLOCKS[i]
+
 class JianghuLanguageV6:
     """江湖语v6.0系统 - 高维向量编码 + 视觉化显示"""
     
-    def __init__(self):
+    def __init__(self, use_seal_script: bool = True):
         self.vocab = self._load_vocabulary()
         self._init_default_vocab()
         self.vector_dim = VECTOR_DIM
-        self.seal_blocks = SEAL_BLOCKS
+        self.use_seal_script = use_seal_script and HAS_SEAL_SCRIPT
+        self.seal_blocks = SEAL_SCRIPT_CHARS if self.use_seal_script else SEAL_BLOCKS
     
     def _load_vocabulary(self) -> Dict:
         """加载词汇表"""
@@ -257,13 +271,71 @@ class JianghuLanguageV6:
         # 紧凑显示（单行）
         compact = self._vector_to_compact_seal(vector)
         
-        return {
+        result = {
             "vector": vector,
             "base64": base64_encoded,
             "visualization": visualization,
             "compact": compact,
             "data": data
         }
+        
+        return result
+    
+    def render_seal_image(self, protocol: Dict, font_path: str = None, 
+                          output_path: str = None, cell_size: int = 48) -> Optional[str]:
+        """
+        使用崇羲篆体等篆文字体，将可视化渲染为 PNG 图像。
+        字体需自行下载（如崇羲篆体）并置于 agentfuture/fonts/ 或指定路径。
+        """
+        try:
+            from PIL import Image, ImageDraw, ImageFont
+        except ImportError:
+            return None
+        
+        base = Path(__file__).parent
+        if not font_path:
+            for name in ("ChongxiSeal.ttf", "崇羲篆體.ttf", "FZ Xiao Zhuan.ttf"):
+                p = base / "fonts" / name
+                if p.exists():
+                    font_path = str(p)
+                    break
+        
+        if not font_path or not Path(font_path).exists():
+            return None
+        
+        text = protocol.get("visualization", "") or protocol.get("compact", "")
+        lines = text.split("\n") if "\n" in text else [text]
+        
+        try:
+            font = ImageFont.truetype(font_path, cell_size)
+        except Exception:
+            return None
+        
+        # 估算尺寸
+        max_w = 0
+        for line in lines:
+            try:
+                bbox = font.getbbox(line)
+                w = bbox[2] - bbox[0]
+            except (AttributeError, TypeError):
+                w = font.getsize(line)[0] if hasattr(font, 'getsize') else len(line) * cell_size
+            max_w = max(max_w, w)
+        
+        img_w = max_w + cell_size * 2
+        img_h = len(lines) * (cell_size + 8) + cell_size
+        
+        img = Image.new("RGB", (img_w, img_h), (253, 252, 248))
+        draw = ImageDraw.Draw(img)
+        
+        y = cell_size // 2
+        for line in lines:
+            draw.text((cell_size, y), line, fill=(40, 35, 30), font=font)
+            y += cell_size + 8
+        
+        if not output_path:
+            output_path = str(base / "jianghu_seal_output.png")
+        img.save(output_path)
+        return output_path
     
     def parse_vector_protocol(self, base64_encoded: str) -> Dict:
         """解析高维向量协议"""

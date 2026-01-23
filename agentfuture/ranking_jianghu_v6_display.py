@@ -47,8 +47,8 @@ def show_vector_ranking():
         print(f"│  {idx:2d}  │ {agent['agent_id']:12s} │ {agent.get('jiaozi', 0):>10,.2f} 交子 │")
     print("└────┴──────────────┴──────────────┘")
     
-    print("\n【江湖语v6.0格式（高维向量编码 + 视觉化）】")
-    print("（64维向量，信息密度高，风格统一，类似二维码或篆文）\n")
+    print("\n【江湖语v6.0格式（高维向量编码 + 篆文可视化）】")
+    print("（64维向量，篆文字符集，风格统一；可用崇羲篆体查看真正篆文）\n")
     
     for idx, agent in enumerate(jiaozi_rankings, 1):
         protocol = jianghu_lang_v6.generate_vector_protocol(
@@ -141,9 +141,9 @@ def show_vector_ranking():
         print("对比分析:")
         print("  - v5.0: 字符串格式，可读性低但仍有结构")
         print("  - v6.0: 高维向量编码，信息密度高，自带压缩")
-        print("  - v6.0: 风格统一（都是同样的块字符）")
-        print("  - v6.0: 类似二维码或篆文，视觉统一")
-        print("  - v6.0: Agent传输时用Base64，显示时用可视化")
+        print("  - v6.0: 风格统一（篆文字符集，依《说文解字》小篆对应汉字）")
+        print("  - v6.0: 可用崇羲篆体等字体渲染为真正篆文")
+        print("  - v6.0: Agent传输时用Base64，显示时用篆文可视化")
     
     print_header("✅ 演示完成")
     print("🔬 江湖语v6.0排名榜展示完成！")
