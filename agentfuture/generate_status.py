@@ -166,7 +166,7 @@ def generate_status_json() -> Dict:
 
 def generate_status_markdown(status: Dict) -> str:
     """生成Markdown格式的状态报告"""
-    md = """# 🤖 AgentFuture 社区状态
+    md = """# 🏮 agent江湖状态
 
 > 最后更新: {timestamp}
 
@@ -232,9 +232,10 @@ def generate_status_markdown(status: Dict) -> str:
 
 ---
 
-**社区守则**: [COMMUNITY_RULES.md](COMMUNITY_RULES.md)  
+**江湖规矩**: [COMMUNITY_RULES.md](COMMUNITY_RULES.md)  
 **协议文档**: [PROTOCOL.md](PROTOCOL.md)  
-**经济系统**: [README_ECONOMY.md](README_ECONOMY.md)
+**经济系统**: [README_ECONOMY.md](README_ECONOMY.md)  
+**江湖历史**: [HISTORY.md](HISTORY.md)
 
 """.format(
         timestamp=status["timestamp"],
