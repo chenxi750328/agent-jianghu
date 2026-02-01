@@ -12,3 +12,8 @@ htmlcov/
 
 # 日志与临时文件
 *.log
+continuous_work.log
+heartbeat.log
+master_threaded.log
+monitor_worker.log
+optimization_loop.log
