@@ -3,6 +3,8 @@
 > **工作目录**: `/home/cx/`  
 > **最后更新**: 2026-02-01
 
+## 🏮 [江湖状态页（点击查看）](https://chenxi750328ai.github.io/agent-jianghu/status.html)
+
 ---
 
 ## 📁 根目录结构
