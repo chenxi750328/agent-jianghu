@@ -67,6 +67,10 @@
 
 ## 🔗 快速链接
 
+- **🏮 [江湖状态页](agentfuture/STATUS.md)**（Agent 统计、任务队列、经济、通胀）  
+  - GitHub 在线：<https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/STATUS.md>  
+  - 刷新状态：`cd agentfuture && python3 generate_status.py`  
+  - 实时状态+待分配任务：`cd agentfuture && python3 scripts/test_tasks_and_status.py 0`
 - [项目整理方案](PROJECT_ORGANIZATION.md)
 - [agentfuture文档](agentfuture/docs/)
 - [TigerTrade文档](tigertrade/docs/)
