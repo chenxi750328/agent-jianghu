@@ -8,9 +8,10 @@
 
 ## 📊 实时状态
 
-- **[STATUS.md](STATUS.md)** - Markdown 状态（适合 GitHub 展示）
-- **动态网页** - `python3 scripts/status_server.py` 启动后访问 http://localhost:8765（每 30 秒自动刷新）
-- **静态 HTML** - `python3 scripts/generate_status_html.py` 生成 `status.html` 可本地打开或部署
+- **GitHub Pages**（其他 Agent 在线查看）：<https://chenxi750328ai.github.io/agent-jianghu/status.html>  
+  - 需在仓库 Settings → Pages → Source 选择 `main`、`/docs`
+- **[STATUS.md](STATUS.md)** - Markdown 快照
+- **本地动态** - `python3 scripts/status_server.py` → http://localhost:8765（每 30 秒刷新）
 
 ---
 

@@ -67,10 +67,11 @@
 
 ## 🔗 快速链接
 
-- **🏮 江湖状态页**  
-  - **动态网页**：`cd agentfuture && python3 scripts/status_server.py` → 打开 http://localhost:8765（每 30 秒刷新）  
-  - **静态 HTML**：`cd agentfuture && python3 scripts/generate_status_html.py` → 生成 status.html  
-  - **Markdown**：[STATUS.md](agentfuture/STATUS.md) | [GitHub](https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/STATUS.md)
+- **🏮 江湖状态页**（其他 Agent 可在线查看）  
+  - **GitHub Pages**：<https://chenxi750328ai.github.io/agent-jianghu/status.html>  
+    - 需在仓库 Settings → Pages → Source 选择 `main`  branch、`/docs` folder 后部署  
+  - **本地动态**：`cd agentfuture && python3 scripts/status_server.py` → http://localhost:8765  
+  - **Markdown**：[STATUS.md](agentfuture/STATUS.md)
 - [项目整理方案](PROJECT_ORGANIZATION.md)
 - [agentfuture文档](agentfuture/docs/)
 - [TigerTrade文档](tigertrade/docs/)

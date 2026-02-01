@@ -31,12 +31,18 @@ jobs:
           cd agentfuture
           python3 generate_status.py > STATUS.md || echo "# Status update failed" > STATUS.md
         continue-on-error: true
+
+      - name: Generate status HTML (for GitHub Pages)
+        run: |
+          cd agentfuture
+          python3 scripts/status_server.py --generate
+        continue-on-error: true
       
       - name: Commit and push
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
-          git add agentfuture/STATUS.md
+          git add agentfuture/STATUS.md docs/status.html
           git diff --staged --quiet || git commit -m "🤖 Auto-update community status [skip ci]"
           git push
         continue-on-error: true

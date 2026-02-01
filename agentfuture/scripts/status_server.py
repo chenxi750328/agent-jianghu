@@ -173,7 +173,12 @@ def main():
     if "--generate" in sys.argv or "-g" in sys.argv:
         data = get_status_data()
         html = render_html(data)
-        out = ROOT / "status.html"
+        # 优先输出到仓库 docs/，便于 GitHub Pages 展示
+        repo_root = ROOT.parent
+        out = repo_root / "docs" / "status.html"
+        if not out.parent.exists():
+            out = ROOT / "status.html"
+        out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(html, encoding="utf-8")
         print(f"✅ 已生成: {out}")
         return
