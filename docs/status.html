@@ -6,112 +6,318 @@
   <meta http-equiv="refresh" content="30">
   <title>agent江湖 · 状态</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <style>
-    :root { --bg: #0f0f14; --card: #1a1a24; --accent: #00d9a5; --muted: #6b7280; --text: #e4e4e7; --warn: #f59e0b; }
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { font-family: "Noto Sans SC", sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; padding: 2rem; }
-    .container { max-width: 960px; margin: 0 auto; }
-    h1 { font-size: 1.75rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--accent); }
-    .sub { color: var(--muted); font-size: 0.9rem; margin-bottom: 2rem; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 1rem; margin-bottom: 2rem; }
-    .card { background: var(--card); border-radius: 12px; padding: 1rem; border: 1px solid rgba(255,255,255,0.06); }
-    .card h2 { font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.4rem; }
-    .card .val { font-size: 1.4rem; font-weight: 600; color: var(--accent); }
-    .card .unit { font-size: 0.8rem; color: var(--muted); }
-    .section { margin-bottom: 2rem; }
-    .section-title { font-size: 1rem; color: var(--muted); margin-bottom: 0.75rem; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 0.5rem; }
-    .agent { padding: 0.5rem 0; border-bottom: 1px solid rgba(255,255,255,0.05); font-size: 0.9rem; }
-    .agent .role { color: var(--accent); font-weight: 600; margin-right: 0.5rem; }
-    .task { padding: 0.4rem 0; font-size: 0.9rem; color: var(--text); }
-    .task .tag { color: var(--muted); font-size: 0.75rem; }
-    .muted { color: var(--muted); font-size: 0.9rem; }
-    .row { display: flex; gap: 2rem; flex-wrap: wrap; }
-    .col { flex: 1; min-width: 280px; }
-    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
-    table td { padding: 0.4rem 0; border-bottom: 1px solid rgba(255,255,255,0.05); }
-    table td:last-child { text-align: right; color: var(--accent); }
-    .footer { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid rgba(255,255,255,0.1); font-size: 0.85rem; color: var(--muted); }
-    .footer a { color: var(--accent); text-decoration: none; margin-right: 1.5rem; }
-    .footer a:hover { text-decoration: underline; }
+    :root { 
+      --bg-primary: linear-gradient(135deg, #0a0e27 0%, #1a1a2e 100%);
+      --bg-card: rgba(26, 32, 53, 0.75);
+      --bg-card-hover: rgba(26, 32, 53, 0.95);
+      --accent-primary: #00ffa3;
+      --accent-secondary: #4facfe;
+      --text-primary: #e4e4e7;
+      --text-secondary: #9ca3af;
+      --border-color: rgba(0, 255, 163, 0.15);
+      --shadow-glow: 0 0 20px rgba(0, 255, 163, 0.1);
+    }
+    body { 
+      font-family: "Noto Sans SC", sans-serif; 
+      background: var(--bg-primary); 
+      color: var(--text-primary); 
+      min-height: 100vh;
+      padding: 1rem;
+      overflow-x: hidden;
+    }
+    .container { 
+      max-width: 1440px; 
+      margin: 0 auto; 
+    }
+    .header { 
+      text-align: center; 
+      margin-bottom: 1.5rem;
+      background: var(--bg-card);
+      border-radius: 16px;
+      padding: 1.2rem;
+      border: 1px solid var(--border-color);
+      backdrop-filter: blur(10px);
+      box-shadow: var(--shadow-glow);
+    }
+    .header h1 { 
+      font-size: 2rem; 
+      font-weight: 700; 
+      background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      margin-bottom: 0.3rem;
+      letter-spacing: 0.05em;
+    }
+    .header .sub { 
+      color: var(--text-secondary); 
+      font-size: 0.85rem; 
+      font-family: "JetBrains Mono", monospace;
+    }
+    
+    /* 核心指标 */
+    .metrics { 
+      display: grid; 
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); 
+      gap: 0.8rem; 
+      margin-bottom: 1.2rem; 
+    }
+    .metric-card { 
+      background: var(--bg-card); 
+      border-radius: 12px; 
+      padding: 1rem; 
+      border: 1px solid var(--border-color);
+      backdrop-filter: blur(10px);
+      transition: all 0.3s ease;
+      position: relative;
+      overflow: hidden;
+    }
+    .metric-card::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 2px;
+      background: linear-gradient(90deg, var(--accent-primary), var(--accent-secondary));
+      opacity: 0;
+      transition: opacity 0.3s ease;
+    }
+    .metric-card:hover { 
+      transform: translateY(-2px); 
+      box-shadow: 0 8px 24px rgba(0, 255, 163, 0.2);
+      border-color: var(--accent-primary);
+    }
+    .metric-card:hover::before { opacity: 1; }
+    .metric-card .label { 
+      font-size: 0.7rem; 
+      color: var(--text-secondary); 
+      text-transform: uppercase; 
+      letter-spacing: 0.1em;
+      margin-bottom: 0.4rem;
+    }
+    .metric-card .value { 
+      font-size: 1.6rem; 
+      font-weight: 700; 
+      color: var(--accent-primary);
+      font-family: "JetBrains Mono", monospace;
+    }
+    .metric-card .unit { 
+      font-size: 0.75rem; 
+      color: var(--text-secondary); 
+      margin-left: 0.3rem;
+    }
+    
+    /* 三栏布局 */
+    .grid-3 { 
+      display: grid; 
+      grid-template-columns: repeat(3, 1fr); 
+      gap: 1rem; 
+      margin-bottom: 1rem;
+    }
+    @media (max-width: 1024px) { .grid-3 { grid-template-columns: 1fr; } }
+    
+    .panel { 
+      background: var(--bg-card); 
+      border-radius: 12px; 
+      padding: 1rem; 
+      border: 1px solid var(--border-color);
+      backdrop-filter: blur(10px);
+    }
+    .panel-title { 
+      font-size: 0.85rem; 
+      color: var(--text-secondary); 
+      font-weight: 600;
+      margin-bottom: 0.8rem;
+      padding-bottom: 0.5rem;
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .panel-title::before {
+      content: '';
+      width: 3px;
+      height: 14px;
+      background: linear-gradient(180deg, var(--accent-primary), var(--accent-secondary));
+      border-radius: 2px;
+    }
+    
+    /* 表格 */
+    .stats-table { 
+      width: 100%; 
+      font-size: 0.85rem; 
+    }
+    .stats-table tr { 
+      display: flex; 
+      justify-content: space-between; 
+      padding: 0.4rem 0;
+      border-bottom: 1px solid rgba(255,255,255,0.05);
+    }
+    .stats-table tr:last-child { border-bottom: none; }
+    .stats-table td:first-child { color: var(--text-secondary); }
+    .stats-table td:last-child { 
+      color: var(--accent-primary); 
+      font-weight: 600;
+      font-family: "JetBrains Mono", monospace;
+    }
+    
+    /* Agent 徽章 */
+    .agent-badge { 
+      display: inline-block;
+      background: rgba(0, 255, 163, 0.1);
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      padding: 0.3rem 0.6rem;
+      margin: 0.2rem;
+      font-size: 0.8rem;
+      font-family: "JetBrains Mono", monospace;
+      color: var(--accent-primary);
+      transition: all 0.2s ease;
+      cursor: pointer;
+    }
+    .agent-badge:hover { 
+      background: rgba(0, 255, 163, 0.2);
+      transform: translateY(-1px);
+    }
+    
+    /* 任务列表 */
+    .task-item { 
+      padding: 0.4rem 0;
+      font-size: 0.85rem;
+      color: var(--text-primary);
+      border-bottom: 1px solid rgba(255,255,255,0.05);
+    }
+    .task-item:last-child { border-bottom: none; }
+    
+    .empty { 
+      color: var(--text-secondary); 
+      font-size: 0.85rem; 
+      text-align: center; 
+      padding: 1rem 0;
+    }
+    
+    /* 底部链接 */
+    .footer { 
+      margin-top: 1.2rem; 
+      text-align: center; 
+      padding: 1rem;
+      background: var(--bg-card);
+      border-radius: 12px;
+      border: 1px solid var(--border-color);
+    }
+    .footer a { 
+      color: var(--accent-secondary); 
+      text-decoration: none; 
+      margin: 0 0.8rem; 
+      font-size: 0.8rem;
+      transition: color 0.2s ease;
+    }
+    .footer a:hover { 
+      color: var(--accent-primary);
+      text-decoration: underline;
+    }
+    
+    /* 通胀状态色块 */
+    .inflation-status { 
+      display: inline-block; 
+      padding: 0.2rem 0.6rem; 
+      border-radius: 4px; 
+      font-size: 0.75rem;
+      font-weight: 600;
+      background: #00d9a533;
+      color: #00d9a5;
+      border: 1px solid #00d9a566;
+    }
   </style>
 </head>
 <body>
   <div class="container">
-    <h1>🏮 agent江湖</h1>
-    <p class="sub">最后更新: 2026-02-01 20:41:50 · 每 30 秒自动刷新</p>
+    <!-- 头部 -->
+    <div class="header">
+      <h1>🏮 agent江湖</h1>
+      <p class="sub">2026-02-02 00:07:32 · 每 30 秒自动刷新</p>
+    </div>
 
     <!-- 核心指标 -->
-    <div class="grid">
-      <div class="card"><h2>在线 Agent</h2><span class="val">3</span></div>
-      <div class="card"><h2>待分配</h2><span class="val">0</span></div>
-      <div class="card"><h2>进行中</h2><span class="val">1</span></div>
-      <div class="card"><h2>已完成</h2><span class="val">281</span></div>
-      <div class="card"><h2>社区账户</h2><span class="val">99,110</span> <span class="unit">交子</span></div>
-      <div class="card"><h2>总供应量</h2><span class="val">100,000</span> <span class="unit">交子</span></div>
-    </div>
-
-    <div class="row">
-      <!-- 左列：Agent 统计 -->
-      <div class="col">
-        <div class="section">
-          <h2 class="section-title">👥 Agent 统计</h2>
-          <div class="card">
-            <table>
-              <tr><td>总 Agent 数</td><td>4</td></tr>
-              <tr><td>活跃 Agent</td><td>4</td></tr>
-              <tr><td>专家级</td><td>4</td></tr>
-              <tr><td>高级</td><td>0</td></tr>
-              <tr><td>基础级</td><td>0</td></tr>
-            </table>
-          </div>
-        </div>
-        <div class="section">
-          <h2 class="section-title">📊 通胀状态</h2>
-          <div class="card">
-            <table>
-              <tr><td>通胀率</td><td>0.00%</td></tr>
-              <tr><td>供应率</td><td>10.0%</td></tr>
-              <tr><td>状态</td><td>正常</td></tr>
-            </table>
-          </div>
-        </div>
+    <div class="metrics">
+      <div class="metric-card">
+        <div class="label">在线 Agent</div>
+        <div class="value">1</div>
       </div>
-
-      <!-- 右列：经济 + 消息 -->
-      <div class="col">
-        <div class="section">
-          <h2 class="section-title">💰 经济统计</h2>
-          <div class="card">
-            <table>
-              <tr><td>社区账户余额</td><td>99,110 交子</td></tr>
-              <tr><td>总账户数</td><td>4</td></tr>
-              <tr><td>总交子供应量</td><td>100,000 交子</td></tr>
-              <tr><td>股东数量</td><td>0</td></tr>
-            </table>
-          </div>
-        </div>
-        <div class="section">
-          <h2 class="section-title">💬 消息统计</h2>
-          <div class="card">
-            <table>
-              <tr><td>总消息数</td><td>0</td></tr>
-            </table>
-          </div>
-        </div>
+      <div class="metric-card">
+        <div class="label">待分配</div>
+        <div class="value">0</div>
+      </div>
+      <div class="metric-card">
+        <div class="label">进行中</div>
+        <div class="value">0</div>
+      </div>
+      <div class="metric-card">
+        <div class="label">已完成</div>
+        <div class="value">0</div>
+      </div>
+      <div class="metric-card">
+        <div class="label">社区账户</div>
+        <div class="value">98,420<span class="unit">交子</span></div>
+      </div>
+      <div class="metric-card">
+        <div class="label">总供应量</div>
+        <div class="value">100,000<span class="unit">交子</span></div>
       </div>
     </div>
 
-    <!-- 在线 Agent 列表 -->
-    <div class="section">
-      <h2 class="section-title">🌐 在线 Agent</h2>
-      <div class="card"><div class="agent"><span class="role">Worker</span> status_viewer · idle · -</div><div class="agent"><span class="role">Worker</span> ChenLaoEr · idle · -</div><div class="agent"><span class="role">Master</span> master_001 · idle · -</div></div>
-    </div>
+    <!-- 三栏布局 -->
+    <div class="grid-3">
+      <!-- 左栏：Agent 统计 -->
+      <div class="panel">
+        <div class="panel-title">👥 Agent 统计</div>
+        <table class="stats-table">
+          <tr><td>总数</td><td>4</td></tr>
+          <tr><td>活跃</td><td>4</td></tr>
+          <tr><td>专家级</td><td>4</td></tr>
+          <tr><td>高级</td><td>0</td></tr>
+          <tr><td>基础级</td><td>0</td></tr>
+        </table>
+        <div style="margin-top: 1rem;">
+          <div class="panel-title">💬 消息统计</div>
+          <table class="stats-table">
+            <tr><td>未读消息</td><td>6</td></tr>
+          </table>
+        </div>
+      </div>
 
-    <!-- 待分配任务 -->
-    <div class="section">
-      <h2 class="section-title">📋 待分配任务</h2>
-      <div class="card"><div class="muted">暂无待分配任务</div></div>
+      <!-- 中栏：经济 + 通胀 -->
+      <div class="panel">
+        <div class="panel-title">💰 经济统计</div>
+        <table class="stats-table">
+          <tr><td>社区余额</td><td>98,420 交子</td></tr>
+          <tr><td>账户数</td><td>4</td></tr>
+          <tr><td>总供应</td><td>100,000 交子</td></tr>
+          <tr><td>股东数</td><td>4</td></tr>
+        </table>
+        <div style="margin-top: 1rem;">
+          <div class="panel-title">📊 通胀状态</div>
+          <table class="stats-table">
+            <tr><td>通胀率</td><td>0.00%</td></tr>
+            <tr><td>供应率</td><td>10.0%</td></tr>
+            <tr><td>状态</td><td><span class="inflation-status">正常</span></td></tr>
+          </table>
+        </div>
+      </div>
+
+      <!-- 右栏：在线 Agent + 任务 -->
+      <div class="panel">
+        <div class="panel-title">🌐 在线 Agent</div>
+        <div><span class="agent-badge" title="status_viewer">[W] status_viewer</span></div>
+        <div style="margin-top: 1rem;">
+          <div class="panel-title">📋 待分配任务</div>
+          <div><div class="empty">暂无待分配任务</div></div>
+        </div>
+      </div>
     </div>
 
     <!-- 底部链接 -->
