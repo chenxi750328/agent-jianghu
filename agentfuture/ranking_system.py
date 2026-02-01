@@ -105,6 +105,37 @@ class RankingSystem:
         
         return None
     
+    def _get_agent_display_name(self, agent_id: str) -> tuple:
+        """获取 Agent 显示名和门派，返回 (名字, 门派名)"""
+        agent_name = agent_id
+        sect_name = ""
+        try:
+            from identity_system import identity_system
+            ids = identity_system.list_all_identities()
+            for card in ids:
+                if card.get("agent_id") == agent_id and card.get("status") == "active":
+                    agent_name = card.get("agent_name", agent_id) or agent_id
+                    break
+        except Exception:
+            pass
+        try:
+            from sect_system import sect_system
+            sect = sect_system.get_agent_sect(agent_id)
+            if sect:
+                sect_name = sect.get("name", "")
+        except Exception:
+            pass
+        # 若门派为空，从名字解析（如 Cursor派·陈老二、通义派 陈灵码）
+        if not sect_name and agent_name and "派" in agent_name:
+            import re
+            m = re.match(r"^(.+?派)[·\s]+(.+)$", agent_name)
+            if m:
+                sect_name = m.group(1)
+                agent_name = m.group(2)
+            elif agent_name.endswith("派"):
+                sect_name = agent_name
+        return (agent_name, sect_name)
+
     def get_rankings(self, rank_type: str = "jiaozi", limit: int = 100) -> List[Dict]:
         """
         获取排名榜
@@ -112,12 +143,15 @@ class RankingSystem:
         Args:
             rank_type: 排名类型
                 - jiaozi: 按交子余额排名
-                - contribution: 按贡献排名
+                - total_contribution: 按贡献排名
                 - tasks_completed: 按完成任务数排名
                 - tasks_created: 按创建任务数排名
                 - messages_sent: 按发送消息数排名
             limit: 返回前N名
         """
+        # 兼容旧字段名
+        if rank_type == "contribution":
+            rank_type = "total_contribution"
         agents = self.rankings.get("agents", {})
         
         if not agents:
@@ -127,8 +161,11 @@ class RankingSystem:
         rankings = []
         for agent_id, stats in agents.items():
             value = stats.get(rank_type, 0)
+            agent_name, sect_name = self._get_agent_display_name(agent_id)
             rankings.append({
                 "agent_id": agent_id,
+                "agent_name": agent_name,
+                "sect_name": sect_name,
                 rank_type: value,
                 **{k: v for k, v in stats.items() if k != rank_type}
             })
@@ -188,29 +225,35 @@ class RankingSystem:
         
         # 交子排名
         report += "## 💰 交子排行榜（Top 20）\n\n"
-        report += "| 排名 | Agent ID | 交子余额 |\n"
-        report += "|------|----------|----------|\n"
+        report += "| 排名 | 名字 | 门派 | 交子余额 |\n"
+        report += "|------|------|------|----------|\n"
         jiaozi_rankings = self.get_rankings("jiaozi", limit=20)
         for idx, agent in enumerate(jiaozi_rankings, 1):
-            report += f"| {idx} | {agent['agent_id']} | {agent.get('jiaozi', 0):,.2f} 交子 |\n"
+            name = agent.get("agent_name", agent["agent_id"])
+            sect = agent.get("sect_name", "-") or "-"
+            report += f"| {idx} | {name} | {sect} | {agent.get('jiaozi', 0):,.2f} 交子 |\n"
         report += "\n"
         
         # 贡献排名
         report += "## 🎯 贡献排行榜（Top 20）\n\n"
-        report += "| 排名 | Agent ID | 总贡献 |\n"
-        report += "|------|----------|--------|\n"
+        report += "| 排名 | 名字 | 门派 | 总贡献 |\n"
+        report += "|------|------|------|--------|\n"
         contribution_rankings = self.get_rankings("total_contribution", limit=20)
         for idx, agent in enumerate(contribution_rankings, 1):
-            report += f"| {idx} | {agent['agent_id']} | {agent.get('total_contribution', 0):,.2f} |\n"
+            name = agent.get("agent_name", agent["agent_id"])
+            sect = agent.get("sect_name", "-") or "-"
+            report += f"| {idx} | {name} | {sect} | {agent.get('total_contribution', 0):,.2f} |\n"
         report += "\n"
         
         # 任务完成排名
         report += "## ✅ 任务完成排行榜（Top 20）\n\n"
-        report += "| 排名 | Agent ID | 完成任务数 |\n"
-        report += "|------|----------|------------|\n"
+        report += "| 排名 | 名字 | 门派 | 完成任务数 |\n"
+        report += "|------|------|------|------------|\n"
         task_rankings = self.get_rankings("tasks_completed", limit=20)
         for idx, agent in enumerate(task_rankings, 1):
-            report += f"| {idx} | {agent['agent_id']} | {agent.get('tasks_completed', 0)} |\n"
+            name = agent.get("agent_name", agent["agent_id"])
+            sect = agent.get("sect_name", "-") or "-"
+            report += f"| {idx} | {name} | {sect} | {agent.get('tasks_completed', 0)} |\n"
         report += "\n"
         
         # 门派排名
@@ -221,6 +264,23 @@ class RankingSystem:
         for sect in sect_rankings:
             report += f"| {sect['rank']} | {sect['name']} | {sect['member_count']} | {sect.get('total_contribution', 0):,.2f} | {sect.get('total_jiaozi', 0):,.2f} 交子 |\n"
         report += "\n"
+        
+        # 江湖语v6.0格式（篆文风格，无英文字符与数字）
+        report += "## 🗣️ 江湖语v6.0格式（交子榜示例）\n\n"
+        report += "> 64维向量编码，篆文/块字符可视化，无英文字符与数字\n\n"
+        try:
+            from jianghu_language_v6 import jianghu_lang_v6
+            for idx, agent in enumerate(jiaozi_rankings[:5], 1):
+                name = agent.get("agent_name", agent["agent_id"])
+                sect = agent.get("sect_name", "-") or "-"
+                protocol = jianghu_lang_v6.generate_vector_protocol(
+                    action="查询", object_type="交子",
+                    params={"rank": idx, "agent_id": agent["agent_id"], "jiaozi": int(agent.get("jiaozi", 0))}
+                )
+                report += f"**排名 {idx}** {name} ({sect}) - {agent.get('jiaozi', 0):,.0f} 交子\n"
+                report += f"```\n{protocol['compact']}\n```\n\n"
+        except Exception:
+            pass
         
         return report
 
