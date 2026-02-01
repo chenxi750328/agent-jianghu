@@ -325,6 +325,7 @@ def render_html(data):
         discussions_html += f'<div class="discussion-row searchable-discussion" data-topic="{topic}" data-closed="{str(closed).lower()}"><span class="discussion-topic">{topic}</span> {badge} <a href="{url}" target="_blank" class="discussion-link">查看</a></div>'
     if not discussions_html:
         discussions_html = '<div class="empty">暂无讨论</div>'
+
     # 通胀状态
     inflation_status_map = {"normal": "正常", "warning": "警告", "critical": "危险"}
     inflation_label = inflation_status_map.get(data.get("inflation_status", ""), data.get("inflation_status", "-"))
