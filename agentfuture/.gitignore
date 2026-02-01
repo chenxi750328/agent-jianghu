@@ -1,0 +1,9 @@
+# 切勿提交含真实凭证的文件
+.env
+.env.local
+*.pem
+__pycache__/
+*.pyc
+.pytest_cache/
+.coverage
+htmlcov/

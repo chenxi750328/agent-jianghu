@@ -1,0 +1,110 @@
+# GitHub 自动提交与凭证配置 — 本机 Agent 必读
+
+> **目的**：本机所有 Agent 使用同一套规则：PAT 存 `.env`，提交后自动推送到 GitHub，无需在 git config 里写密码。
+
+**工作目录**: `/home/cx/`  
+**适用**: 本机任意 Agent（Cursor、其他自动化脚本等）
+
+---
+
+## 1. 凭证存放：只用根目录 `.env`
+
+- **PAT 必须只放在**：`/home/cx/.env`
+- **不要**把 Token 写在代码、`git config`、或提交到仓库。
+- **不要**在聊天、日志、截图中暴露 Token；若已暴露，请到 GitHub 撤销并重新生成。
+
+### 1.1 `.env` 格式
+
+在 **项目根目录** `/home/cx/` 下创建或编辑 `.env`：
+
+```bash
+# GitHub 凭证（勿提交，.gitignore 已包含 .env）
+GITHUB_USER=你的GitHub用户名
+GITHUB_PAT=你的Personal_Access_Token
+```
+
+可选：若脚本需要兼容旧变量名，可同时写 `GITHUB_USERNAME`、`GITHUB_TOKEN`（与上面二选一或都写）。
+
+### 1.2 模板与忽略
+
+- 复制模板：`cp /home/cx/.env.example /home/cx/.env`，再填入真实值。
+- 根目录 `.gitignore` 已包含 `.env`、`.env.local`、`.env.*.local`，**不要** `git add .env`。
+
+---
+
+## 2. 自动提交与推送：本机已配置的方式
+
+本机统一使用以下三种方式之一（或组合），**都从 `~/.env` 读 PAT**，无需在 git 里写密码。
+
+### 2.1 方式一：Git Post-Commit Hook（推荐）
+
+- **位置**：`/home/cx/.git/hooks/post-commit`
+- **行为**：每次执行 `git commit` 后，自动执行 `git push`，推送时从 `~/.env` 读取 `GITHUB_USER`、`GITHUB_PAT` 拼成带凭证的 URL，不修改 `git config` 里保存的 origin。
+- **本机 Agent 可做**：
+  - 确认 hook 存在且可执行：`ls -l /home/cx/.git/hooks/post-commit`，若无则从下面「4. 关键文件清单」恢复。
+  - 确保 `/home/cx/.env` 中有 `GITHUB_USER`、`GITHUB_PAT`。
+  - 正常使用 `git add` + `git commit`，提交后会自动推送。
+
+### 2.2 方式二：定时自动提交脚本
+
+- **脚本**：`/home/cx/auto_commit_github.py`
+- **行为**：检查是否有未提交更改，若有则 `git add -A`、生成时间戳提交信息、提交并推送到当前分支；推送时从 `~/.env` 读取 PAT。
+- **本机 Agent 可做**：
+  - 手动执行：`python3 /home/cx/auto_commit_github.py`
+  - 或用 crontab 定时执行（例如每 30 分钟）：  
+    `*/30 * * * * /usr/bin/python3 /home/cx/auto_commit_github.py >> /home/cx/auto_commit.log 2>&1`
+
+### 2.3 方式三：文件监控自动提交
+
+- **脚本**：`/home/cx/watch_and_commit.py`
+- **依赖**：`pip install watchdog`
+- **行为**：监控工作目录文件变化，防抖后自动执行提交并推送；推送时从 `~/.env` 读取 PAT。
+- **本机 Agent 可做**：  
+  `python3 /home/cx/watch_and_commit.py`（可配合 nohup 后台运行）。
+
+---
+
+## 3. 本机 Agent 操作清单（复用同一套操作）
+
+1. **凭证**
+   - 只改 `/home/cx/.env`：`GITHUB_USER`、`GITHUB_PAT`（或 `GITHUB_USERNAME`、`GITHUB_TOKEN`）。
+   - 不把 `.env` 加入版本控制，不把 Token 写进 `git config` 或代码。
+
+2. **远程地址**
+   - 保持 origin 为「无凭证」的 HTTPS 地址，例如：  
+     `https://github.com/chenxi750328ai/agent-jianghu.git`  
+   - 推送时由脚本/hook 用 `.env` 里的 PAT 拼出带凭证的 URL，仅当次使用。
+
+3. **提交与推送**
+   - 若用 hook：正常 `git add`、`git commit`，提交后自动推送。
+   - 若用脚本：调用 `auto_commit_github.py` 或 `watch_and_commit.py`，无需再手动配置认证。
+
+4. **换 Token**
+   - 在 GitHub 撤销旧 Token、生成新 Token。
+   - 只更新 `/home/cx/.env` 中的 `GITHUB_PAT`（或 `GITHUB_TOKEN`），无需改 git 或脚本。
+
+---
+
+## 4. 关键文件清单（便于本机 Agent 查找与恢复）
+
+| 用途           | 路径 |
+|----------------|------|
+| 凭证（勿提交） | `/home/cx/.env` |
+| 凭证模板       | `/home/cx/.env.example` |
+| 忽略规则       | `/home/cx/.gitignore`（含 `.env`） |
+| 提交后自动推送 | `/home/cx/.git/hooks/post-commit` |
+| 定时提交脚本   | `/home/cx/auto_commit_github.py` |
+| 监控提交脚本   | `/home/cx/watch_and_commit.py` |
+| 详细说明       | `/home/cx/AUTO_COMMIT_GUIDE.md` |
+
+---
+
+## 5. 与 agentfuture 的衔接
+
+- agentfuture 子项目内也有 `.env` 与「接入凭证」说明（如 `agentfuture/docs/接入凭证安全说明.md`），用于**江湖接入、GitHub 登录校验**等。
+- **本机 GitHub 推送与自动提交**以本文档为准：PAT 存 **根目录** `/home/cx/.env`，所有自动提交相关脚本和 hook 只读根目录 `.env`，本机其他 Agent 按此规范操作即可。
+
+---
+
+**文档版本**: v1.0  
+**最后更新**: 2026-01-28

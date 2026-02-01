@@ -62,40 +62,54 @@ class GitHubOAuthIdentity:
         """保存GitHub token（实际应该加密，这里简化）"""
         GITHUB_TOKENS_DB.write_text(json.dumps(self.github_tokens, indent=2, ensure_ascii=False))
     
+    def _call_github_api_user(self, token: str) -> Optional[Dict]:
+        """调用 GitHub API GET /user 校验 token，成功返回用户信息，失败返回 None"""
+        try:
+            from urllib.request import Request, urlopen
+            from urllib.error import HTTPError, URLError
+            req = Request(
+                "https://api.github.com/user",
+                headers={
+                    "Authorization": f"Bearer {token.strip()}",
+                    "Accept": "application/vnd.github.v3+json",
+                },
+            )
+            with urlopen(req, timeout=10) as resp:
+                if resp.status != 200:
+                    return None
+                import json as _json
+                return _json.loads(resp.read().decode())
+        except (HTTPError, URLError, Exception):
+            return None
+
     def verify_github_account(self, github_username: str, github_token: str) -> Dict:
         """
-        验证GitHub账号
-        
-        返回：
-        - valid: 是否有效
-        - account_info: 账号信息
+        验证GitHub账号：调用 GitHub API 校验 token，成功则返回账号信息。
+        返回：valid, account_info（含 login、id、avatar_url 等）
         """
-        # 这里应该调用GitHub API验证token
-        # 简化版本，实际应该使用requests调用GitHub API
-        
-        # 模拟验证（实际应该调用GitHub API）
-        # import requests
-        # headers = {"Authorization": f"token {github_token}"}
-        # response = requests.get("https://api.github.com/user", headers=headers)
-        
-        # 简化：记录token，标记为已验证
+        if not (github_token or "").strip():
+            return {"valid": False, "account_info": None}
+        user = self._call_github_api_user(github_token)
+        if not user:
+            return {"valid": False, "account_info": None}
+        login = user.get("login") or ""
+        # 可选：校验传入的 github_username 与 API 返回的 login 一致
+        if github_username and login and github_username.strip().lower() != login.lower():
+            return {"valid": False, "account_info": None}
         account_info = {
-            "github_username": github_username,
+            "github_username": login or github_username,
+            "github_id": user.get("id"),
+            "login": login,
+            "avatar_url": user.get("avatar_url"),
             "verified_at": time.time(),
             "token_hash": hashlib.sha256(github_token.encode()).hexdigest()[:16]
         }
-        
-        # 存储token（实际应该加密）
-        self.github_tokens[github_username] = {
+        self.github_tokens[login or github_username] = {
             "token_hash": account_info["token_hash"],
             "verified_at": account_info["verified_at"]
         }
         self._save_github_tokens()
-        
-        return {
-            "valid": True,
-            "account_info": account_info
-        }
+        return {"valid": True, "account_info": account_info}
     
     def generate_key_pair(self) -> Dict:
         """生成RSA密钥对"""
@@ -212,13 +226,16 @@ github_identity = GitHubOAuthIdentity()
 if __name__ == "__main__":
     print("=== agent江湖 GitHub OAuth身份认证系统测试 ===\n")
     
-    # 1. 验证GitHub账号
+    # 1. 验证GitHub账号（会调用 GitHub API，需真实 Personal Access Token）
     github_user = "test_github_user"
-    github_token = "test_token_12345"
+    github_token = "test_token_12345"  # 假 token 会验证失败；可设环境变量 GITHUB_TOKEN 用真实 token 测试
     
+    import os
+    github_token = os.getenv("GITHUB_TOKEN") or github_token
     github_info = github_identity.verify_github_account(github_user, github_token)
-    print(f"✅ GitHub账号验证: {github_user}")
-    print(f"   验证结果: {github_info['valid']}\n")
+    print(f"GitHub账号验证: {github_user} -> {'通过' if github_info['valid'] else '失败（需真实 token）'}\n")
+    if not github_info.get("valid"):
+        print("提示: 设置环境变量 GITHUB_TOKEN 为真实 Personal Access Token 可完成完整测试。\n")
     
     # 2. 生成密钥对
     keys = github_identity.generate_key_pair()
@@ -244,8 +261,8 @@ if __name__ == "__main__":
     
     result = identity_system.evaluate_test(test["test_id"])
     
-    # 4. 发放身份牌
-    if result["passed"]:
+    # 4. 发放身份牌（需 GitHub 验证通过才有 account_info）
+    if result["passed"] and github_info.get("valid") and github_info.get("account_info"):
         card = github_identity.issue_identity_card(
             agent_id, "测试Agent", github_user, github_info["account_info"],
             test["test_id"], keys

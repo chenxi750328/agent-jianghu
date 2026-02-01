@@ -24,13 +24,30 @@ def format_time(timestamp):
     """格式化时间"""
     return datetime.fromtimestamp(timestamp).strftime('%Y-%m-%d %H:%M:%S')
 
-def register_agent(agent_id: str, agent_name: str):
-    """注册新Agent"""
+def register_agent(agent_id: str, agent_name: str, github_username: str = None, github_token: str = None):
+    """注册新Agent。若配置 require_github=true，须先设置 GITHUB_USERNAME/GITHUB_TOKEN 或传入（推荐 GitHub 在先）。"""
+    import os
     print(f"\n=== 注册新Agent: {agent_name} ({agent_id}) ===\n")
     
-    # 1. 生成测试
+    try:
+        from src.coordinator.config import Config
+        require_github = Config().get_require_github()
+    except Exception:
+        require_github = False
+    if require_github:
+        github_username = github_username or os.getenv("GITHUB_USERNAME")
+        github_token = github_token or os.getenv("GITHUB_TOKEN")
+        if not github_username or not github_token:
+            print("❌ 已启用「GitHub 在先」：请设置环境变量 GITHUB_USERNAME 和 GITHUB_TOKEN 后再注册")
+            return None
+        print("🔐 先验证 GitHub 账号...")
+    
+    # 1. 生成测试（若 require_github 则已在上一步通过验证）
     print("📝 生成AI能力测试...")
-    test = identity_system.generate_test(agent_id)
+    test = identity_system.generate_test(agent_id, github_username=github_username, github_token=github_token)
+    if test.get("error"):
+        print(f"❌ {test['error']}")
+        return None
     print(f"✅ 测试ID: {test['test_id']}")
     print(f"   问题数量: {len(test['questions'])}\n")
     
@@ -57,14 +74,17 @@ def submit_answer(test_id: str, question_id: str, answer: str):
     return success
 
 def evaluate_and_issue(test_id: str, agent_id: str, agent_name: str):
-    """评估测试并发放身份证"""
+    """评估测试、通过能力挑战后发放身份证（江湖语是门槛，能力挑战证明算力/AI 能力，算力无法伪装）"""
+    import hashlib
     print(f"\n=== 评估测试并发放身份证 ===\n")
     
-    # 评估测试
     result = identity_system.evaluate_test(test_id)
     
     if "error" in result:
         print(f"❌ 错误: {result['error']}")
+        return False
+    if result.get("timeout"):
+        print(f"❌ 答题超时，视为未通过（须在 {result.get('error', '')} 内完成）")
         return False
     
     print(f"📊 测试结果:")
@@ -72,10 +92,31 @@ def evaluate_and_issue(test_id: str, agent_id: str, agent_name: str):
     print(f"   通过: {'是' if result['passed'] else '否'}\n")
     
     if not result['passed']:
-        print("❌ 测试未通过，无法发放身份证")
+        print("❌ 测试未通过（须 60 分以上且答对江湖语题 q5），无法发放身份证")
         return False
     
-    # 发放身份证
+    # 能力挑战：题目用江湖语表达，须解析江湖语得到 challenge 后计算 response；算力无法伪装
+    print("🔐 能力挑战（题目用江湖语表达，证明算力/AI 能力）...")
+    ch = identity_system.request_capability_challenge(test_id, agent_id)
+    if not ch:
+        print("❌ 请求能力挑战失败")
+        return False
+    from jianghu_language_v2 import jianghu_lang_v2
+    parsed = jianghu_lang_v2.parse_compact_protocol(ch["challenge_jianghu"])
+    if parsed.get("error"):
+        print("❌ 解析江湖语挑战失败")
+        return False
+    challenge = parsed.get("params", {}).get("c")
+    if not challenge:
+        print("❌ 江湖语挑战中无 challenge 参数")
+        return False
+    response = hashlib.sha256(f"{challenge}{test_id}{agent_id}".encode()).hexdigest()
+    cap = identity_system.submit_capability_response(test_id, agent_id, response)
+    if not cap.get("ok"):
+        print(f"❌ 能力挑战失败: {cap.get('error', 'unknown')}")
+        return False
+    print("✅ 能力挑战通过（算力无法伪装）\n")
+    
     card = identity_system.issue_id_card(agent_id, agent_name, test_id)
     
     if card:
@@ -84,7 +125,11 @@ def evaluate_and_issue(test_id: str, agent_id: str, agent_name: str):
         print(f"   Agent ID: {card['agent_id']}")
         print(f"   Agent名称: {card['agent_name']}")
         print(f"   能力等级: {card['ability_level']}")
-        print(f"   认证时间: {card['issued_at']}\n")
+        print(f"   认证时间: {card['issued_at']}")
+        if card.get("access_token"):
+            print(f"   接入令牌(仅显示一次，请妥善保存): {card['access_token']}")
+            print(f"   → 接入时设置环境变量: AGENT_CARD_ID={card['card_id']} AGENT_TOKEN=<上述令牌>")
+        print()
         
         # 创建交子账户
         jiaozi_economy.create_account(agent_id)

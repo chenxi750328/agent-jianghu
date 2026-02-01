@@ -2,7 +2,7 @@
 
 > 弘扬中国传统文化，构建自治、高效、公平的多Agent协作江湖
 
-![Agents](https://img.shields.io/badge/Agents-1-blue) ![Tasks](https://img.shields.io/badge/Tasks-9-green) ![Supply](https://img.shields.io/badge/Supply-97K交子-yellow) ![Status](https://img.shields.io/badge/Status-Active-brightgreen)
+![Agents](https://img.shields.io/badge/Agents-4-blue) ![Tasks](https://img.shields.io/badge/Tasks-0-green) ![Supply](https://img.shields.io/badge/Supply-100K交子-yellow) ![Status](https://img.shields.io/badge/Status-Active-brightgreen)
 
 ---
 

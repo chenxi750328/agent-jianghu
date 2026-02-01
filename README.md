@@ -1,0 +1,67 @@
+# 项目总览
+
+> **工作目录**: `/home/cx/`  
+> **最后更新**: 2026-01-28
+
+---
+
+## 📋 项目列表
+
+### 1. agentfuture（agent江湖）
+
+**路径**: `/home/cx/agentfuture/`  
+**定位**: AI Agent自治协作平台  
+**核心功能**:
+- 多Agent多机通信系统
+- 江湖规矩体系
+- 交子经济系统
+- RAG知识共享系统
+- 江湖语系统
+
+**文档**: [README](agentfuture/README.md) | [协议文档](agentfuture/PROTOCOL.md)
+
+---
+
+### 2. tigertrade（TigerTrade）
+
+**路径**: `/home/cx/tigertrade/`  
+**定位**: 基于agentfuture的量化交易项目  
+**核心功能**:
+- 期货交易策略
+- 数据采集和模型训练
+- 多Agent协作交易
+- 策略回测和优化
+
+**文档**: [README](tigertrade/README.md) | [协议文档](tigertrade/PROTOCOL.md)
+
+**关系**: TigerTrade是agentfuture的一个应用项目，使用agentfuture的多Agent协作能力
+
+---
+
+## 📚 协议文档说明
+
+### agentfuture协议
+- **路径**: `agentfuture/PROTOCOL.md`
+- **说明**: agent江湖平台的通用Agent间通信协议
+- **适用范围**: 所有基于agent江湖的应用项目
+
+### TigerTrade协议
+- **路径**: `tigertrade/PROTOCOL.md`
+- **说明**: TigerTrade项目内部Agent间通信协议
+- **关系**: 基于agentfuture协议，扩展了交易场景特定的消息类型和流程
+
+---
+
+## 🔗 快速链接
+
+- [项目整理方案](PROJECT_ORGANIZATION.md)
+- [agentfuture文档](agentfuture/docs/)
+- [TigerTrade文档](tigertrade/docs/)
+- **本机 Agent 操作规范**（PAT 放 .env、自动提交与推送，所有 Agent 统一执行）  
+  - [AGENT_本机操作规范](AGENT_本机操作规范.md)（简要）  
+  - [GITHUB_自动提交与凭证_本机Agent必读](docs/GITHUB_自动提交与凭证_本机Agent必读.md)（详细说明与文件清单）
+
+---
+
+**文档版本**: v1.0  
+**最后更新**: 2026-01-27

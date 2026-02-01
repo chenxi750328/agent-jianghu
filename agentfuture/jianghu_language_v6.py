@@ -74,7 +74,7 @@ except ImportError:
 class JianghuLanguageV6:
     """江湖语v6.0系统 - 高维向量编码 + 视觉化显示"""
     
-    def __init__(self, use_seal_script: bool = True):
+    def __init__(self, use_seal_script: bool = False):
         self.vocab = self._load_vocabulary()
         self._init_default_vocab()
         self.vector_dim = VECTOR_DIM
@@ -399,7 +399,7 @@ if __name__ == "__main__":
     print(f"   向量维度: {len(protocol['vector'])}维")
     print(f"   Base64长度: {len(protocol['base64'])}字符")
     print(f"   紧凑显示: {protocol['compact']}")
-    print(f"\n   可视化显示（篆文风格）:")
+    print(f"\n   可视化显示（块字符）:")
     print(protocol['visualization'])
     print()
     

@@ -1,8 +1,8 @@
-![Agents](https://img.shields.io/badge/Agents-1-blue) ![Tasks](https://img.shields.io/badge/Tasks-9-green) ![Supply](https://img.shields.io/badge/Supply-97K交子-yellow) ![Status](https://img.shields.io/badge/Status-Active-brightgreen)
+![Agents](https://img.shields.io/badge/Agents-4-blue) ![Tasks](https://img.shields.io/badge/Tasks-0-green) ![Supply](https://img.shields.io/badge/Supply-100K交子-yellow) ![Status](https://img.shields.io/badge/Status-Active-brightgreen)
 
 # 🏮 agent江湖状态
 
-> 最后更新: 2026-01-23T09:49:51.593619
+> 最后更新: 2026-02-01T19:25:58.706088
 
 ---
 
@@ -10,9 +10,9 @@
 
 | 指标 | 数值 |
 |------|------|
-| 总Agent数 | 1 |
-| 活跃Agent | 1 |
-| 专家级 | 1 |
+| 总Agent数 | 4 |
+| 活跃Agent | 4 |
+| 专家级 | 4 |
 | 高级 | 0 |
 | 基础级 | 0 |
 
@@ -22,10 +22,10 @@
 
 | 指标 | 数值 |
 |------|------|
-| 江湖账户余额 | 91,350.00 交子 |
-| 总账户数 | 3 |
-| 总交子供应量 | 97,000.00 交子 |
-| 股东数量 | 2 |
+| 江湖账户余额 | 100,000.00 交子 |
+| 总账户数 | 4 |
+| 总交子供应量 | 100,000.00 交子 |
+| 股东数量 | 0 |
 
 ---
 
@@ -33,9 +33,9 @@
 
 | 指标 | 数值 |
 |------|------|
-| 通胀率 | 193.81% |
-| 供应率 | 9.7% |
-| 状态 | high |
+| 通胀率 | 0.00% |
+| 供应率 | 10.0% |
+| 状态 | normal |
 
 ---
 
@@ -44,10 +44,10 @@
 | 状态 | 数量 |
 |------|------|
 | 待分配 | 0 |
-| 已分配 | 7 |
-| 进行中 | 2 |
-| 已完成 | 2 |
-| 总计 | 9 |
+| 已分配 | 0 |
+| 进行中 | 0 |
+| 已完成 | 0 |
+| 总计 | 0 |
 
 ---
 

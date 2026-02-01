@@ -27,7 +27,10 @@ class AgentInfo:
     current_task: Optional[str] = None
     
     def to_dict(self):
-        return asdict(self)
+        """转换为字典，过滤None值（Redis不接受None）"""
+        result = asdict(self)
+        # 过滤None值，转换为空字符串
+        return {k: (v if v is not None else "") for k, v in result.items()}
 
 
 class RedisBackend:
@@ -365,6 +368,102 @@ class RedisBackend:
                 break
         
         return messages
+    
+    # ==================== 资源锁管理 ====================
+    
+    def acquire_lock(self, agent_id: str, resource: str, timeout: float = 30.0) -> bool:
+        """
+        获取资源锁
+        
+        Args:
+            agent_id: Agent ID
+            resource: 资源名称
+            timeout: 超时时间（秒）
+        
+        Returns:
+            是否成功
+        """
+        lock_key = self._key(f"lock:{resource}")
+        lock_value = f"{agent_id}:{time.time()}"
+        
+        start_time = time.time()
+        while time.time() - start_time < timeout:
+            # 尝试设置锁（如果不存在）
+            if self.redis.set(lock_key, lock_value, nx=True, ex=300):  # 5分钟过期
+                # 更新Agent的锁定资源列表
+                agent_key = self._key(f"agents:{agent_id}")
+                locked = self.redis.hget(agent_key, "locked_resources") or "[]"
+                locked_list = json.loads(locked)
+                if resource not in locked_list:
+                    locked_list.append(resource)
+                    self.redis.hset(agent_key, "locked_resources", json.dumps(locked_list))
+                return True
+            
+            # 检查锁是否过期
+            ttl = self.redis.ttl(lock_key)
+            if ttl == -1:  # 没有过期时间，可能是遗留锁
+                self.redis.delete(lock_key)
+            
+            time.sleep(0.1)
+        
+        return False
+    
+    def release_lock(self, agent_id: str, resource: str) -> bool:
+        """
+        释放资源锁
+        
+        Args:
+            agent_id: Agent ID
+            resource: 资源名称
+        
+        Returns:
+            是否成功
+        """
+        lock_key = self._key(f"lock:{resource}")
+        
+        # 检查锁是否属于当前Agent
+        lock_value = self.redis.get(lock_key)
+        if lock_value and lock_value.startswith(agent_id):
+            self.redis.delete(lock_key)
+            
+            # 更新Agent的锁定资源列表
+            agent_key = self._key(f"agents:{agent_id}")
+            locked = self.redis.hget(agent_key, "locked_resources") or "[]"
+            locked_list = json.loads(locked)
+            if resource in locked_list:
+                locked_list.remove(resource)
+                self.redis.hset(agent_key, "locked_resources", json.dumps(locked_list))
+            return True
+        
+        return False
+    
+    def update_status(self, agent_id: str, status: str, task: Optional[str] = None, progress: Optional[float] = None) -> bool:
+        """
+        更新Agent状态
+        
+        Args:
+            agent_id: Agent ID
+            status: 状态
+            task: 当前任务
+            progress: 进度
+        
+        Returns:
+            是否成功
+        """
+        agent_key = self._key(f"agents:{agent_id}")
+        
+        updates = {
+            "status": status,
+            "last_heartbeat": time.time()
+        }
+        
+        if task is not None:
+            updates["task"] = task
+        if progress is not None:
+            updates["progress"] = progress
+        
+        self.redis.hset(agent_key, mapping=updates)
+        return True
     
     # ==================== Pub/Sub实时通知 ====================
     

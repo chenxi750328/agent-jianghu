@@ -1,9 +1,15 @@
 """
-多Agent协调器
-解决Agent之间的同步、互斥、通信问题
+Agent协调器模块
+支持单机（文件）和多机（Redis）两种后端
 """
+from .unified_coordinator import UnifiedCoordinator
+from .file_backend import FileBackend
+from .redis_backend import RedisBackend
+from .backend_interface import BackendInterface
 
-from .coordinator import AgentCoordinator
-from .agent_wrapper import CoordinatedAgent
-
-__all__ = ['AgentCoordinator', 'CoordinatedAgent']
+__all__ = [
+    "UnifiedCoordinator",
+    "FileBackend",
+    "RedisBackend",
+    "BackendInterface"
+]
