@@ -11,8 +11,8 @@
 ### 使用
 
 ```bash
-python3 greeting.py          # 打招呼并生成太极图
-python3 greeting.py taiji    # 显式指定 taiji
+python3 scripts/visual/greeting.py          # 打招呼并生成太极图
+python3 scripts/visual/greeting.py taiji    # 显式指定 taiji
 ```
 
 ```python
