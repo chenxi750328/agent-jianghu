@@ -96,6 +96,10 @@ GITHUB_PAT=你的Personal_Access_Token
 | 定时提交脚本   | `/home/cx/auto_commit_github.py` |
 | 监控提交脚本   | `/home/cx/watch_and_commit.py` |
 | 详细说明       | `/home/cx/AUTO_COMMIT_GUIDE.md` |
+| 仅推送（不提交） | `python3 /home/cx/auto_commit_github.py --push-only` |
+| 创建仓库（若不存在） | `python3 /home/cx/scripts/create_github_repo.py [repo名]` |
+
+**Agent 自主流程**：提交后 post-commit 自动推送；若推送失败提示 "Repository not found"，可先运行 `create_github_repo.py` 创建仓库再 `--push-only`。
 
 ---
 
