@@ -14,6 +14,14 @@
 - **定时提交**：`python3 /home/cx/auto_commit_github.py`
 - **监控提交**：`python3 /home/cx/watch_and_commit.py`（需 `pip install watchdog`）
 
+## 自动周报与历史更新
+
+- **自动生成**：GitHub Actions 每周一 17:00（北京时间）自动生成周报
+- **手动生成**：`cd agentfuture && python3 scripts/auto_weekly_report.py`
+- **输出**：
+  - 周报：`agentfuture/docs/WEEKLY_REPORT_YYYY_WEEKNN_AUTO.md`
+  - 历史：`agentfuture/HISTORY.md` 自动更新
+
 ## 详细说明
 
 - 完整说明与文件清单见：**[docs/GITHUB_自动提交与凭证_本机Agent必读.md](docs/GITHUB_自动提交与凭证_本机Agent必读.md)**
@@ -21,4 +29,4 @@
 
 ---
 
-**最后更新**: 2026-01-28
+**最后更新**: 2026-02-01
