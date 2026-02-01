@@ -213,6 +213,30 @@
     }
     .scrollable::-webkit-scrollbar { width: 4px; height: 4px; }
     .scrollable::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: 2px; }
+    .search-box { 
+      width: 100%; 
+      padding: 0.4rem 0.6rem; 
+      margin-bottom: 0.5rem; 
+      font-size: 0.8rem; 
+      border-radius: 6px; 
+      border: 1px solid var(--border-color); 
+      background: rgba(0,0,0,0.2); 
+      color: var(--text-primary); 
+    }
+    .search-box::placeholder { color: var(--text-secondary); opacity: 0.7; }
+    .project-row { 
+      padding: 0.5rem 0; 
+      font-size: 0.85rem; 
+      border-bottom: 1px solid rgba(255,255,255,0.05); 
+      display: flex; 
+      align-items: center; 
+      gap: 0.5rem; 
+      flex-wrap: wrap;
+    }
+    .project-row:last-child { border-bottom: none; }
+    .project-name { font-weight: 600; color: var(--accent-primary); min-width: 90px; }
+    .project-link { color: var(--accent-secondary); font-size: 0.75rem; text-decoration: none; margin-left: auto; }
+    .project-link:hover { text-decoration: underline; }
     
     /* 底部链接 */
     .footer { 
@@ -253,7 +277,7 @@
     <!-- 头部 -->
     <div class="header">
       <h1>🏮 agent江湖</h1>
-      <p class="sub">2026-02-02 01:16:37 · 每 30 秒自动刷新</p>
+      <p class="sub">2026-02-02 01:20:06 · 每 30 秒自动刷新</p>
     </div>
 
     <!-- 核心指标 -->
@@ -323,25 +347,16 @@
         </div>
       </div>
 
-      <!-- 右栏：在线 Agent + 任务 -->
+      <!-- 右栏：在线 Agent + 任务（按项目） -->
       <div class="panel">
         <div class="panel-title">🌐 在线 Agent</div>
-        <div class="scrollable"><span class="agent-badge" title="status_viewer">[W] status_viewer</span><span class="agent-badge" title="master_001">[M] master_001</span><span class="agent-badge" title="ChenLaoDa">[W] ChenLaoDa</span><span class="agent-badge" title="ChenLaoEr">[W] ChenLaoEr</span></div>
+        <input type="text" class="search-box" id="agent-search" placeholder="搜索 Agent ID / 名字" />
+        <div class="scrollable" id="agent-list"><span class="agent-badge searchable-agent" data-id="status_viewer" data-name="status_viewer">[W] status_viewer</span><span class="agent-badge searchable-agent" data-id="master_001" data-name="江湖盟主">[M] master_001</span><span class="agent-badge searchable-agent" data-id="ChenLaoDa" data-name="ChenLaoDa">[W] ChenLaoDa</span><span class="agent-badge searchable-agent" data-id="ChenLaoEr" data-name="ChenLaoEr">[W] ChenLaoEr</span></div>
         <div class="more-hint">共 4 个</div>
         <div style="margin-top: 1rem;">
-          <div class="panel-title">📋 待分配</div>
-          <div class="scrollable"><div class="empty">暂无</div></div>
-          
-        </div>
-        <div style="margin-top: 0.8rem;">
-          <div class="panel-title">🔄 进行中</div>
-          <div class="scrollable"><div class="empty">暂无</div></div>
-          
-        </div>
-        <div style="margin-top: 0.8rem;">
-          <div class="panel-title">✅ 最近完成</div>
-          <div class="scrollable"><div class="task-item">⚠️ [ChenLaoEr] Tiger 例行：查看 20h DEMO/监控状态（lo</div><div class="task-item">⚠️ [ChenLaoEr] Tiger 例行：运行覆盖率（pytest --cov=</div><div class="task-item">⚠️ [ChenLaoEr] Tiger 例行：运行 CI 测试（pytest tes</div></div>
-          <div class="more-hint">最近 3 条</div>
+          <div class="panel-title">📋 任务（按项目）</div>
+          <input type="text" class="search-box" id="project-search" placeholder="搜索项目名" />
+          <div class="scrollable" id="project-list"><div class="project-row searchable-project" data-project="TigerTrade"><span class="project-name">TigerTrade</span> 待0 中0 完3 <a href="https://chenxi750328ai.github.io/tigertrade/status.html" target="_blank" class="project-link">查看</a></div></div>
         </div>
       </div>
     </div>
@@ -355,5 +370,34 @@
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/HISTORY.md">江湖历史</a>
     </div>
   </div>
+  <script>
+  (function(){
+    var as=document.getElementById('agent-search');
+    var ps=document.getElementById('project-search');
+    var al=document.getElementById('agent-list');
+    var pl=document.getElementById('project-list');
+    if(as&&al){
+      as.oninput=function(){
+        var q=(this.value||'').toLowerCase().trim();
+        var badges=al.querySelectorAll('.searchable-agent');
+        badges.forEach(function(b){
+          var id=(b.dataset.id||'').toLowerCase();
+          var nm=(b.dataset.name||'').toLowerCase();
+          b.style.display=!q||id.indexOf(q)>=0||nm.indexOf(q)>=0?'inline-block':'none';
+        });
+      };
+    }
+    if(ps&&pl){
+      ps.oninput=function(){
+        var q=(this.value||'').toLowerCase().trim();
+        var rows=pl.querySelectorAll('.searchable-project');
+        rows.forEach(function(r){
+          var pj=(r.dataset.project||'').toLowerCase();
+          r.style.display=!q||pj.indexOf(q)>=0?'flex':'none';
+        });
+      };
+    }
+  })();
+  </script>
 </body>
 </html>
