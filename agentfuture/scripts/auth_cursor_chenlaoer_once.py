@@ -17,23 +17,8 @@ _root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_root))
 os.chdir(_root)
 
-
-def _load_dotenv():
-    """从项目根目录 .env 加载 GITHUB_USERNAME/GITHUB_TOKEN（不提交 .env）"""
-    if os.getenv("GITHUB_USERNAME") and os.getenv("GITHUB_TOKEN"):
-        return
-    env_file = _root / ".env"
-    if not env_file.exists():
-        return
-    for line in env_file.read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if "=" in line:
-            k, _, v = line.partition("=")
-            k, v = k.strip(), v.strip().strip("'\"")
-            if k in ("GITHUB_USERNAME", "GITHUB_TOKEN") and v:
-                os.environ.setdefault(k, v)
+from scripts.load_env_github import load_github_env
+load_github_env(_root)
 
 from identity_system import identity_system
 from jiaozi_economy import jiaozi_economy
@@ -144,7 +129,7 @@ def do_auth():
 
 
 def main():
-    _load_dotenv()
+    load_github_env(_root)
     redis_host = os.getenv("REDIS_HOST", "localhost")
     # 方式二：只接授权类型任务
     allowed_types = os.getenv("ALLOWED_TASK_TYPES", "demo").strip()

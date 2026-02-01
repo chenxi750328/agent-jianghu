@@ -14,25 +14,8 @@ from pathlib import Path
 _root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_root))
 
-
-def _load_dotenv():
-    """从项目根目录 .env 加载 GITHUB_USERNAME/GITHUB_TOKEN（不提交 .env）"""
-    import os
-    if os.getenv("GITHUB_USERNAME") and os.getenv("GITHUB_TOKEN"):
-        return
-    env_file = _root / ".env"
-    if not env_file.exists():
-        return
-    for line in env_file.read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if "=" in line:
-            k, _, v = line.partition("=")
-            k, v = k.strip(), v.strip().strip("'\"")
-            if k in ("GITHUB_USERNAME", "GITHUB_TOKEN") and v:
-                os.environ.setdefault(k, v)
-
+from scripts.load_env_github import load_github_env
+load_github_env(_root)
 
 from identity_system import identity_system
 from jiaozi_economy import jiaozi_economy
@@ -58,7 +41,7 @@ def compute_q5_answer(test_id: str) -> str:
 
 def main():
     import os
-    _load_dotenv()
+    load_github_env(_root)
     print("\n=== 一键为 master_001 认证 ===\n")
 
     try:

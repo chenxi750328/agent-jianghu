@@ -27,6 +27,8 @@ def format_time(timestamp):
 def register_agent(agent_id: str, agent_name: str, github_username: str = None, github_token: str = None):
     """注册新Agent。若配置 require_github=true，须先设置 GITHUB_USERNAME/GITHUB_TOKEN 或传入（推荐 GitHub 在先）。"""
     import os
+    from scripts.load_env_github import load_github_env
+    load_github_env(Path(__file__).parent)
     print(f"\n=== 注册新Agent: {agent_name} ({agent_id}) ===\n")
     
     try:

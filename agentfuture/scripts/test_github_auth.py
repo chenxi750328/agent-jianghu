@@ -11,26 +11,11 @@ _root = Path(__file__).resolve().parent.parent
 if str(_root) not in sys.path:
     sys.path.insert(0, str(_root))
 
-
-def _load_dotenv():
-    if os.getenv("GITHUB_USERNAME") and os.getenv("GITHUB_TOKEN"):
-        return
-    env_file = _root / ".env"
-    if not env_file.exists():
-        return
-    for line in env_file.read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if "=" in line:
-            k, _, v = line.partition("=")
-            k, v = k.strip(), v.strip().strip("'\"")
-            if k in ("GITHUB_USERNAME", "GITHUB_TOKEN") and v:
-                os.environ.setdefault(k, v)
+from scripts.load_env_github import load_github_env
 
 
 def main():
-    _load_dotenv()
+    load_github_env(_root)
     username = (os.getenv("GITHUB_USERNAME") or "").strip()
     token = (os.getenv("GITHUB_TOKEN") or "").strip()
 

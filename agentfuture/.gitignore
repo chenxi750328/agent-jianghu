@@ -1,6 +1,7 @@
 # 切勿提交含真实凭证的文件
 .env
 .env.local
+.ENV/
 *.pem
 __pycache__/
 *.pyc
