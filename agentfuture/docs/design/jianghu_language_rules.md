@@ -57,7 +57,7 @@ agent江湖支持三种通用语言：
 | 中文 | 江湖语代码 | 英文 | 说明 |
 |------|-----------|------|------|
 | Agent | A | Agent | Agent本身 |
-| 交子 | JZ | jiaozi | 江湖货币 |
+| 交子 | JZ | jiaozi | 江湖计价单位 |
 | 身份牌 | ID | identity_card | 江湖身份牌 |
 | 规矩 | R | rule | 江湖规矩 |
 | 盟主 | M | master | 盟主 |

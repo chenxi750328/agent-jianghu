@@ -14,11 +14,15 @@ import os
 import time
 import signal
 import traceback
+import subprocess
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
 from src.coordinator import UnifiedCoordinator
+
+# TigerTrade 项目根目录（用于执行 tigertrade 类型任务）
+TIGERTRADE_ROOT = Path(os.getenv("TIGERTRADE_ROOT", "/home/cx/tigertrade"))
 
 
 class JiangHuAgent:
@@ -101,6 +105,56 @@ class JiangHuAgent:
             return False
         return task_type in self.allowed_task_types
 
+    def _report_capability_to_master(self):
+        """通过江湖向 Master、以及 Tiger 项目 leader（陈老大）汇报能力，不自行创建任务。"""
+        try:
+            online = self.coord.get_online_agents()
+            online_ids = {a.get("agent_id") for a in online if a.get("agent_id")}
+
+            # 1. 向 Master 汇报
+            masters = [a for a in online if (a.get("role") or "").strip().lower() == "master"]
+            if masters:
+                master_id = masters[0].get("agent_id") or "master_001"
+                self.coord.send_message(
+                    master_id,
+                    "worker_ready",
+                    {
+                        "agent_id": self.agent_id,
+                        "allowed_task_types": self.allowed_task_types,
+                        "message": "已上线，可接上述类型任务；有 tigertrade 等需求请通过任务队列下发。",
+                    },
+                )
+                print(f"   📤 已向 Master({master_id}) 汇报能力")
+
+            # 2. 若可接 tigertrade，向 Tiger 项目 leader（陈老大）汇报，便于其协调
+            tiger_leader_id = os.getenv("TIGER_LEADER_AGENT_ID", "ChenLaoDa").strip()
+            if tiger_leader_id and "tigertrade" in self.allowed_task_types:
+                if tiger_leader_id in online_ids:
+                    self.coord.send_message(
+                        tiger_leader_id,
+                        "worker_ready",
+                        {
+                            "agent_id": self.agent_id,
+                            "allowed_task_types": self.allowed_task_types,
+                            "message": "陈老二已上线，可接 tigertrade 任务；有需求请通过江湖任务队列或与 Master 沟通下发。",
+                        },
+                    )
+                    print(f"   📤 已向 Tiger 项目 leader（{tiger_leader_id}）汇报，可接 tigertrade")
+                else:
+                    # 陈老大未在线也发一条，上线后可看到
+                    self.coord.send_message(
+                        tiger_leader_id,
+                        "worker_ready",
+                        {
+                            "agent_id": self.agent_id,
+                            "allowed_task_types": self.allowed_task_types,
+                            "message": "陈老二已上线，可接 tigertrade 任务；有需求请通过江湖任务队列或与 Master 沟通下发。",
+                        },
+                    )
+                    print(f"   📤 已向 Tiger 项目 leader（{tiger_leader_id}）发消息（当前未在线，上线后可查看）")
+        except Exception as e:
+            print(f"   ⚠️ 向 Master/陈老大 汇报能力时出错: {e}")
+
     def work_safely(self):
         """安全的工作循环，包含异常处理。只执行授权类型的任务。"""
         print("\n⏳ 进入工作循环...")
@@ -110,7 +164,10 @@ class JiangHuAgent:
             print("   当前未配置允许类型 → 所有任务都会「拒绝并上报」，等您授权后再设 ALLOWED_TASK_TYPES")
         print("   (按 Ctrl+C 退出)")
         print()
-        
+        # 通过江湖向 Master 汇报能力，由 Master 决定是否下发任务（不自行创建任务）
+        self._report_capability_to_master()
+        print()
+
         last_status_update = time.time()
         task_count = 0
         
@@ -200,26 +257,80 @@ class JiangHuAgent:
                 time.sleep(2)
                 self.connect_with_retry()
     
-    def execute_task(self, task):
-        """执行任务的方法 - 这里可以根据具体需求定制"""
+    def _run_tigertrade(self, task):
+        """
+        执行 tigertrade 类型任务。
+        任务 payload 可选: action=pytest|script|smoke, pytest_path=..., script=...
+        - pytest: 在 tigertrade 下跑 pytest，默认 tests/test_syntax_check.py
+        - script: 执行指定脚本（相对于 tigertrade 或绝对路径）
+        - smoke 或无 action: 跑轻量 pytest 做冒烟
+        """
+        if not TIGERTRADE_ROOT.is_dir():
+            print(f"   ⚠️ TigerTrade 目录不存在: {TIGERTRADE_ROOT}")
+            return False
+        payload = task.get("payload") or task.get("params") or {}
+        action = (payload.get("action") or "smoke").strip().lower()
+        description = task.get("description", "TigerTrade 任务")
+
+        if action == "pytest":
+            pytest_path = payload.get("pytest_path", "tests/test_syntax_check.py")
+            cmd = [sys.executable, "-m", "pytest", pytest_path, "-v", "--tb=short"]
+        elif action == "script":
+            script = payload.get("script", "").strip()
+            if not script:
+                print("   ⚠️ tigertrade script 任务未指定 script 路径")
+                return False
+            cmd = [sys.executable, script] if not script.endswith(".sh") else ["bash", script]
+        else:
+            # smoke: 轻量冒烟
+            cmd = [sys.executable, "-m", "pytest", "tests/test_syntax_check.py", "-v", "--tb=short"]
+
+        print(f"   执行: {' '.join(cmd)} (cwd={TIGERTRADE_ROOT})")
+        self.coord.update_status("working", description, 0.2)
         try:
-            # 获取任务描述
+            proc = subprocess.run(
+                cmd,
+                cwd=str(TIGERTRADE_ROOT),
+                capture_output=True,
+                text=True,
+                timeout=payload.get("timeout", 300),
+            )
+            if proc.stdout:
+                for line in proc.stdout.strip().split("\n")[-20:]:
+                    print(f"   | {line}")
+            if proc.stderr and proc.returncode != 0:
+                for line in proc.stderr.strip().split("\n")[-10:]:
+                    print(f"   | stderr: {line}")
+            self.coord.update_status("working", description, 1.0)
+            return proc.returncode == 0
+        except subprocess.TimeoutExpired:
+            print("   ⚠️ 执行超时")
+            return False
+        except Exception as e:
+            print(f"   ⚠️ 执行异常: {e}")
+            traceback.print_exc()
+            return False
+
+    def execute_task(self, task):
+        """执行任务：tigertrade 类型走真实执行，其他类型为模拟步骤。"""
+        try:
             description = task.get('description', 'N/A')
-            task_type = task.get('type', 'general')
-            
-            print(f"   开始执行任务: {description}")
-            
-            # 模拟任务执行
+            task_type = (task.get('type') or 'general').strip()
+
+            print(f"   开始执行任务: {description} [type={task_type}]")
+
+            if task_type == "tigertrade":
+                return self._run_tigertrade(task)
+
+            # 非 tigertrade：模拟执行（如 demo）
             total_steps = 4
             for i in range(total_steps):
                 if not self.running:
                     return False
-                
-                time.sleep(1)  # 模拟工作
+                time.sleep(1)
                 progress = (i + 1) / total_steps
                 self.coord.update_status("working", description, progress)
                 print(f"   进度: {progress*100:.0f}%")
-            
             return True
         except Exception as e:
             print(f"   执行任务时出错: {e}")

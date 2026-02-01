@@ -17,7 +17,7 @@ ACCOUNTS_DB = Path('/tmp/agentfuture_accounts.json')
 TRANSACTIONS_DB = Path('/tmp/agentfuture_transactions.json')
 SHAREHOLDERS_DB = Path('/tmp/agentfuture_shareholders.json')
 EXCHANGE_RATE_DB = Path('/tmp/agentfuture_exchange_rate.json')  # 交子汇率
-COMMUNITY_ACCOUNT = 100000.0  # 初始江湖账户：100,000交子（交子是独立货币单位，初始汇率1交子=1美元）
+COMMUNITY_ACCOUNT = 100000.0  # 初始江湖账户：100,000交子（交子是江湖计价单位，初始汇率1交子=1美元）
 
 class JiaoziEconomy:
     """交子经济系统"""

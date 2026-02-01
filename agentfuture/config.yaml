@@ -32,3 +32,4 @@ identity:
   challenge_max_duration: 6 # 能力挑战时限（秒），须在 6 秒内完成挑战-应答，否则叫啥 AI
   exempt_agent_ids:        # 豁免认证的 Agent ID（仅查看状态等）
     - status_viewer
+    - tongyi_chenlingma_001  # 添加通义派陈灵码豁免认证
