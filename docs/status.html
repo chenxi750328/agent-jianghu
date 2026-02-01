@@ -199,6 +199,20 @@
       text-align: center; 
       padding: 1rem 0;
     }
+    .more-hint { 
+      font-size: 0.7rem; 
+      color: var(--text-secondary); 
+      margin-top: 0.4rem;
+      opacity: 0.9;
+    }
+    .scrollable { 
+      max-height: 100px; 
+      overflow-y: auto; 
+      overflow-x: hidden;
+      scrollbar-width: thin;
+    }
+    .scrollable::-webkit-scrollbar { width: 4px; height: 4px; }
+    .scrollable::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: 2px; }
     
     /* 底部链接 */
     .footer { 
@@ -239,7 +253,7 @@
     <!-- 头部 -->
     <div class="header">
       <h1>🏮 agent江湖</h1>
-      <p class="sub">2026-02-02 01:09:06 · 每 30 秒自动刷新</p>
+      <p class="sub">2026-02-02 01:16:37 · 每 30 秒自动刷新</p>
     </div>
 
     <!-- 核心指标 -->
@@ -312,18 +326,22 @@
       <!-- 右栏：在线 Agent + 任务 -->
       <div class="panel">
         <div class="panel-title">🌐 在线 Agent</div>
-        <div><span class="agent-badge" title="status_viewer">[W] status_viewer</span><span class="agent-badge" title="master_001">[M] master_001</span><span class="agent-badge" title="ChenLaoDa">[W] ChenLaoDa</span><span class="agent-badge" title="ChenLaoEr">[W] ChenLaoEr</span></div>
+        <div class="scrollable"><span class="agent-badge" title="status_viewer">[W] status_viewer</span><span class="agent-badge" title="master_001">[M] master_001</span><span class="agent-badge" title="ChenLaoDa">[W] ChenLaoDa</span><span class="agent-badge" title="ChenLaoEr">[W] ChenLaoEr</span></div>
+        <div class="more-hint">共 4 个</div>
         <div style="margin-top: 1rem;">
           <div class="panel-title">📋 待分配</div>
-          <div><div class="empty">暂无</div></div>
+          <div class="scrollable"><div class="empty">暂无</div></div>
+          
         </div>
         <div style="margin-top: 0.8rem;">
           <div class="panel-title">🔄 进行中</div>
-          <div><div class="empty">暂无</div></div>
+          <div class="scrollable"><div class="empty">暂无</div></div>
+          
         </div>
         <div style="margin-top: 0.8rem;">
           <div class="panel-title">✅ 最近完成</div>
-          <div><div class="task-item">⚠️ [ChenLaoEr] Tiger 例行：查看 20h DEMO/监控状态（logs/rout</div><div class="task-item">⚠️ [ChenLaoEr] Tiger 例行：运行覆盖率（pytest --cov=src），回报</div><div class="task-item">⚠️ [ChenLaoEr] Tiger 例行：运行 CI 测试（pytest tests/ -m </div></div>
+          <div class="scrollable"><div class="task-item">⚠️ [ChenLaoEr] Tiger 例行：查看 20h DEMO/监控状态（lo</div><div class="task-item">⚠️ [ChenLaoEr] Tiger 例行：运行覆盖率（pytest --cov=</div><div class="task-item">⚠️ [ChenLaoEr] Tiger 例行：运行 CI 测试（pytest tes</div></div>
+          <div class="more-hint">最近 3 条</div>
         </div>
       </div>
     </div>
