@@ -158,14 +158,13 @@ class JiangHuAgent:
                         success = self.execute_task(task)
                         
                         if success:
-                            # 完成任务
+                            # 完成任务（交子奖励由任务发布方/Master 发放，Worker 无权自己从社区账户转入）
                             self.coord.complete_task(task_id, {
                                 "status": "success",
                                 "output": f"任务 {task_id} 已完成",
                                 "worker": self.agent_id,
                                 "completed_at": time.time()
                             })
-                            
                             self.coord.update_status("idle")
                             print(f"   ✅ 任务完成: {task_id}")
                         else:
