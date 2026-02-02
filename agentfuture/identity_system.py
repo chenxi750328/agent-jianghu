@@ -407,10 +407,31 @@ class IdentitySystem:
     def get_id_card(self, agent_id: str) -> Optional[Dict]:
         """获取身份证信息"""
         return self.identity_db.get(agent_id)
-    
+
+    def get_id_card_display(self, agent_id: str) -> Optional[Dict]:
+        """获取身份证信息（含技能徽章，用于展示）"""
+        card = self.identity_db.get(agent_id)
+        if not card:
+            return None
+        try:
+            from skill_system import skill_system
+            card = {**card, "skill_badges": skill_system.get_badges(agent_id)}
+        except Exception:
+            card = {**card, "skill_badges": []}
+        return card
+
     def list_all_identities(self) -> List[Dict]:
-        """列出所有身份证"""
-        return list(self.identity_db.values())
+        """列出所有身份证（含技能徽章）"""
+        out = []
+        for agent_id, card in self.identity_db.items():
+            c = dict(card)
+            try:
+                from skill_system import skill_system
+                c["skill_badges"] = skill_system.get_badges(agent_id)
+            except Exception:
+                c["skill_badges"] = []
+            out.append(c)
+        return out
     
     def revoke_id_card(self, agent_id: str, reason: str = "") -> bool:
         """吊销身份证"""
