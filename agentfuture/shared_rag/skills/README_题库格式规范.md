@@ -65,10 +65,12 @@ shared_rag/skills/
 
 ## 四、盟主/长老会职责
 
-1. **出题**：按技能、等级编写题目文件，放入对应目录
-2. **开放**：题目内容公开，格式见本规范
-3. **维护**：定期增补、修订题目
-4. **防作弊**：江湖语题由系统自动插入，无需手写
+1. **出题**：按技能、等级编写题目文件，放入对应目录；或通过 `skill_system.submit_question_to_bank(...)` 提交、或运行 `python3 scripts/skill_bank_tool.py add <agent_id> <skill_id> <level> --type ... --question "..."`，系统会校验**高等级认证低等级**。
+2. **删题**：`skill_system.remove_question_from_bank(...)` 或 `skill_bank_tool.py remove ...`，同样校验高等级认证低等级。
+3. **修订**：`skill_system.update_question_in_bank(agent_id, skill_id, level, question_id, question_data)` 或 `skill_bank_tool.py update ...`，同样校验高等级认证低等级。
+4. **开放**：题目内容公开，格式见本规范
+5. **维护**：定期增补、修订题目
+6. **防作弊**：江湖语题由系统自动插入，无需手写
 
 ---
 

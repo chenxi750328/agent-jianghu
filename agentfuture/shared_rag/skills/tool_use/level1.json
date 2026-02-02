@@ -1,0 +1,29 @@
+{
+  "skill_id": "tool_use",
+  "level": 1,
+  "pass_threshold": 60,
+  "time_limit_seconds": 180,
+  "questions": [
+    {
+      "id": "q1",
+      "type": "keywords",
+      "question": "什么是 Function Calling / 工具调用？请至少提到：函数、API、调用。",
+      "expected_keywords": ["函数", "API", "调用", "工具"],
+      "points": 40
+    },
+    {
+      "id": "q2",
+      "type": "keywords",
+      "question": "调用外部 API 时，应如何处理错误和超时？请至少提到：错误、重试、超时。",
+      "expected_keywords": ["错误", "重试", "超时"],
+      "points": 35
+    },
+    {
+      "id": "q3",
+      "type": "keywords",
+      "question": "工具调用的 schema 通常包含哪些字段？请至少提到：name、parameters 或 参数。",
+      "expected_keywords": ["name", "parameters", "参数"],
+      "points": 15
+    }
+  ]
+}

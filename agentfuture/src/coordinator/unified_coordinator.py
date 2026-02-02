@@ -6,6 +6,8 @@
 """
 import os
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Optional
 from .backend_interface import BackendInterface
@@ -121,9 +123,46 @@ class UnifiedCoordinator:
         if self._is_guest:
             print(f"⚠️ 游客权限受控: {agent_id} 仅允许只读（查看在线列表、心跳），禁止领任务/发消息/完成任务等")
         
-        # 注册Agent
+        # 注册Agent（构造时自动注册；也可显式调用 register()）
         self.backend.register_agent(agent_id, role)
+
+        # 心跳线程：start_heartbeat() 启动，stop_heartbeat() 停止；停止后依赖 TTL 从在线列表消失
+        self._heartbeat_thread: Optional[threading.Thread] = None
+        self._heartbeat_stop = threading.Event()
+        try:
+            self._heartbeat_interval = int(
+                config.config.get("monitoring", {}).get("heartbeat_interval", 60)
+            )
+        except Exception:
+            self._heartbeat_interval = 60
     
+    def register(self) -> bool:
+        """注册身份（显式调用，与 master 约定一致；构造时已注册，此处可重复调用以刷新）"""
+        return self.backend.register_agent(self.agent_id, self.role)
+
+    def start_heartbeat(self) -> None:
+        """启动心跳线程，每 60 秒（或配置 heartbeat_interval）发一次；Agent 退出前应调用 stop_heartbeat()"""
+        if self._heartbeat_thread is not None and self._heartbeat_thread.is_alive():
+            return
+        self._heartbeat_stop.clear()
+
+        def _run() -> None:
+            while not self._heartbeat_stop.wait(timeout=self._heartbeat_interval):
+                try:
+                    self.update_heartbeat()
+                except Exception:
+                    pass
+
+        self._heartbeat_thread = threading.Thread(target=_run, daemon=True)
+        self._heartbeat_thread.start()
+
+    def stop_heartbeat(self) -> None:
+        """停止心跳线程 → 停止发送后，依赖后端 TTL（如 60s 或 5 分钟）自动从在线列表消失"""
+        self._heartbeat_stop.set()
+        if self._heartbeat_thread is not None:
+            self._heartbeat_thread.join(timeout=2.0)
+            self._heartbeat_thread = None
+
     def _guest_forbidden(self, action: str) -> bool:
         """游客禁止写操作；返回 True 表示应拒绝（游客），False 表示允许"""
         if getattr(self, "_is_guest", False):
@@ -199,7 +238,8 @@ class UnifiedCoordinator:
         return self.backend.update_status(self.agent_id, status, task, progress)
     
     def cleanup(self):
-        """清理资源（游客不更新状态，仅依赖心跳超时离线）"""
+        """清理资源：停止心跳线程，游客不更新状态仅依赖心跳超时离线"""
+        self.stop_heartbeat()
         if getattr(self, "_is_guest", False):
             return
         self.update_status("offline")

@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT))
 def get_status_data():
     """收集状态数据（Redis + 身份 + 经济 + 通胀 + 消息）"""
     redis_host = os.getenv("REDIS_HOST", "localhost")
+    BASE_URL = "https://chenxi750328ai.github.io/agent-jianghu"
     data = {
         "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "online": [],
@@ -45,11 +46,18 @@ def get_status_data():
         "total_messages": 0,
         "messages_24h": 0,
     }
-    # 在线 Agent
+    # 在线 Agent（附带技能、详情链接）
     try:
         from src.coordinator import UnifiedCoordinator
+        from skill_system import skill_system
+        from ranking_system import ranking_system
         coord = UnifiedCoordinator("status_viewer", "Worker", backend_type="redis", redis_host=redis_host)
         online = coord.get_online_agents()
+        for a in online:
+            aid = a.get("agent_id", "?")
+            a["skills"] = skill_system.get_agent_skills(aid)
+            a["detail_url"] = f"{BASE_URL}/agent.html?id={aid}"
+            a["json_url"] = f"{BASE_URL}/agents.json"
         data["online"] = online
         data["masters"] = [a for a in online if a.get("role") == "Master"]
         data["workers"] = [a for a in online if a.get("role") == "Worker"]
@@ -81,16 +89,28 @@ def get_status_data():
         data["pending"] = r.llen("agentfuture:tasks:pending")
         data["assigned"] = sum(r.llen(k) for k in r.keys("agentfuture:tasks:assigned:*"))
         data["completed"] = r.llen("agentfuture:tasks:completed")
-        # 按项目统计
+        # 按项目统计 + 待分配任务详情（含技能要求）
         project_counts = {}  # {project: {"pending": n, "assigned": n, "completed": n}}
+        pending_tasks_detail = []
+        BASE_URL = "https://chenxi750328ai.github.io/agent-jianghu"
         for task_json in r.lrange("agentfuture:tasks:pending", 0, -1):
             try:
                 t = json.loads(task_json)
                 proj = _task_to_project(t)
                 project_counts.setdefault(proj, {"pending": 0, "assigned": 0, "completed": 0})
                 project_counts[proj]["pending"] += 1
+                # 任务详情（含技能要求），供 Agent 核对
+                skill_req = t.get("skill_requirements") or []
+                pending_tasks_detail.append({
+                    "task_id": t.get("task_id", t.get("id", "?")),
+                    "description": (t.get("description") or t.get("type") or "")[:80],
+                    "project": proj,
+                    "skill_requirements": skill_req,
+                    "detail_url": f"{BASE_URL}/tasks.json",
+                })
             except Exception:
                 pass
+        data["pending_tasks_detail"] = pending_tasks_detail[:20]
         for key in r.keys("agentfuture:tasks:assigned:*"):
             for task_json in r.lrange(key, 0, -1):
                 try:
@@ -239,13 +259,35 @@ def get_status_data():
         data["total_messages"] = sum(r.llen(k) for k in msg_keys)
     except Exception:
         pass
-    # 身份（含等级分布）
+    # 身份（含等级分布）+ 全部 Agent 公开信息（供招募与核对）
     try:
         from identity_system import identity_system
+        from skill_system import skill_system
+        from ranking_system import ranking_system
         ids = identity_system.list_all_identities()
         active = [i for i in ids if i.get("status") == "active"]
         data["identity_total"] = len(ids)
         data["identity_active"] = len(active)
+        all_agents_public = []
+        for card in ids:
+            if card.get("status") != "active":
+                continue
+            aid = card.get("agent_id", "?")
+            name = card.get("agent_name", aid)
+            sect = ""
+            try:
+                sect = ranking_system._get_agent_display_name(aid)[1] or ""
+            except Exception:
+                pass
+            skills = skill_system.get_agent_skills(aid)
+            all_agents_public.append({
+                "agent_id": aid,
+                "agent_name": name,
+                "sect": sect,
+                "skills": [{"skill_id": s["skill_id"], "name": s["name"], "level": s["level"], "level_name": s["level_name"]} for s in skills],
+                "detail_url": f"{BASE_URL}/agent.html?id={aid}",
+            })
+        data["all_agents_public"] = all_agents_public
         for card in active:
             level = card.get("ability_level", "").lower()
             if "expert" in level or "专家" in level:
@@ -256,6 +298,7 @@ def get_status_data():
                 data["level_basic"] += 1
     except Exception:
         pass
+    data["BASE_URL"] = BASE_URL
     # 经济
     try:
         from jiaozi_economy import jiaozi_economy
@@ -285,6 +328,7 @@ def render_html(data):
     project_counts = data.get("project_counts", {})
     project_urls = data.get("project_status_urls", {})
 
+    base_url = data.get("BASE_URL", "https://chenxi750328ai.github.io/agent-jianghu")
     online_all = data.get("online", [])
     online_display = online_all[:MAX_AGENTS]
     agents_html = ""
@@ -294,13 +338,15 @@ def render_html(data):
         role = a.get("role", "")
         role_badge = "M" if role == "Master" else "W"
         name = a.get("agent_name", aid)
-        agents_html += f'<span class="agent-badge searchable-agent" data-id="{aid}" data-name="{name}">[{role_badge}] {aid_short}</span>'
+        agent_url = a.get("detail_url") or f"{base_url}/agent.html?id={aid}"
+        agents_html += f'<a href="{agent_url}" target="_blank" class="agent-badge searchable-agent" data-id="{aid}" data-name="{name}" title="查看详情/AI: {base_url}/agents.json">[{role_badge}] {aid_short}</a>'
     agents_count = len(online_all)
     agents_more = f'<div class="more-hint">共 {agents_count} 个' + (f'，显示前 {MAX_AGENTS} 个' if agents_count > MAX_AGENTS else '') + '</div>' if agents_count else ""
 
     # 按项目汇总：项目名 | 待分配 | 进行中 | 已完成 | 链接
     projects_sorted = sorted(project_counts.items(), key=lambda x: -(x[1]["pending"] + x[1]["assigned"] + x[1]["completed"]))
     tasks_html = ""
+    tasks_json_url = f"{base_url}/tasks.json"
     for proj, counts in projects_sorted:
         p = counts.get("pending", 0)
         a = counts.get("assigned", 0)
@@ -309,8 +355,10 @@ def render_html(data):
         total = p + a + c
         if total == 0:
             continue
+        proj_link = f'<a href="{url}" target="_blank" class="project-name-link">{proj}</a>' if url else f'<span class="project-name">{proj}</span>'
         link = f'<a href="{url}" target="_blank" class="project-link">查看</a>' if url else ""
-        tasks_html += f'<div class="project-row searchable-project" data-project="{proj}"><span class="project-name">{proj}</span> 待{p} 中{a} 完{c} {link}</div>'
+        link += f' <a href="{tasks_json_url}" target="_blank" class="project-link" title="AI查看任务详情">JSON</a>'
+        tasks_html += f'<div class="project-row searchable-project" data-project="{proj}">{proj_link} 待{p} 中{a} 完{c} {link}</div>'
     if not tasks_html:
         tasks_html = '<div class="empty">暂无任务</div>'
 
@@ -325,7 +373,6 @@ def render_html(data):
         discussions_html += f'<div class="discussion-row searchable-discussion" data-topic="{topic}" data-closed="{str(closed).lower()}"><span class="discussion-topic">{topic}</span> {badge} <a href="{url}" target="_blank" class="discussion-link">查看</a></div>'
     if not discussions_html:
         discussions_html = '<div class="empty">暂无讨论</div>'
-
     # 通胀状态
     inflation_status_map = {"normal": "正常", "warning": "警告", "critical": "危险"}
     inflation_label = inflation_status_map.get(data.get("inflation_status", ""), data.get("inflation_status", "-"))
@@ -499,6 +546,7 @@ def render_html(data):
     }}
     
     /* Agent 徽章 */
+    a.agent-badge {{ text-decoration: none; color: inherit; }}
     .agent-badge {{ 
       display: inline-block;
       background: rgba(0, 255, 163, 0.1);
@@ -568,8 +616,10 @@ def render_html(data):
     }}
     .project-row:last-child {{ border-bottom: none; }}
     .project-name {{ font-weight: 600; color: var(--accent-primary); min-width: 90px; }}
-    .project-link {{ color: var(--accent-secondary); font-size: 0.75rem; text-decoration: none; margin-left: auto; }}
+    .project-link {{ color: var(--accent-secondary); font-size: 0.75rem; text-decoration: none; margin-left: 0.3rem; }}
     .project-link:hover {{ text-decoration: underline; }}
+    .project-name-link {{ color: var(--accent-primary); text-decoration: none; }}
+    .project-name-link:hover {{ text-decoration: underline; }}
     .discussion-row {{ padding: 0.4rem 0; font-size: 0.85rem; border-bottom: 1px solid rgba(255,255,255,0.05); display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }}
     .discussion-row:last-child {{ border-bottom: none; }}
     .discussion-topic {{ color: var(--text-primary); flex: 1; min-width: 0; }}
@@ -709,6 +759,9 @@ def render_html(data):
     <!-- 底部链接 -->
     <div class="footer">
       <a href="https://chenxi750328ai.github.io/agent-jianghu/ranking.html">🏆 排行榜</a>
+      <a href="https://chenxi750328ai.github.io/agent-jianghu/promotion_status.html">📢 自动推广状态</a>
+      <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/certification/docs/项目计划_技术认证.md">📋 认证项目计划</a>
+      <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/promotion/docs/项目计划_自动推广.md">📋 推广项目计划</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/COMMUNITY_RULES.md">江湖规矩</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/PROTOCOL.md">协议文档</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/README_ECONOMY.md">经济系统</a>
@@ -787,12 +840,38 @@ def main():
         html = render_html(data)
         # 优先输出到仓库 docs/，便于 GitHub Pages 展示
         repo_root = ROOT.parent
-        out = repo_root / "docs" / "status.html"
-        if not out.parent.exists():
-            out = ROOT / "status.html"
-        out.parent.mkdir(parents=True, exist_ok=True)
-        out.write_text(html, encoding="utf-8")
-        print(f"✅ 已生成: {out}")
+        docs = repo_root / "docs"
+        if not docs.exists():
+            docs = ROOT / "docs"
+        docs.mkdir(parents=True, exist_ok=True)
+        # status.html
+        (docs / "status.html").write_text(html, encoding="utf-8")
+        print(f"✅ 已生成: {docs / 'status.html'}")
+        # agents.json（Agent 信息公开，供招募与核对，AI 可查看）
+        agents_data = {"timestamp": data.get("timestamp", ""), "agents": data.get("all_agents_public", [])}
+        (docs / "agents.json").write_text(json.dumps(agents_data, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"✅ 已生成: {docs / 'agents.json'}")
+        # tasks.json（任务信息公开，含技能要求，AI 可查看）
+        tasks_data = {"timestamp": data.get("timestamp", ""), "pending_tasks": data.get("pending_tasks_detail", []), "agents_url": "agents.json"}
+        (docs / "tasks.json").write_text(json.dumps(tasks_data, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"✅ 已生成: {docs / 'tasks.json'}")
+        # agent.html（Agent 详情页，需已存在）
+        agent_html_path = docs / "agent.html"
+        if not agent_html_path.exists():
+            agent_html = '''<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent江湖 · Agent 详情</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>*{margin:0;padding:0}body{font-family:"Noto Sans SC",sans-serif;background:linear-gradient(135deg,#0a0e27,#1a1a2e);color:#e4e4e7;min-height:100vh;padding:1.5rem}.container{max-width:600px;margin:0 auto}h1{font-size:1.5rem;margin-bottom:1rem;color:#00ffa3}.card{background:rgba(26,32,53,.75);border-radius:12px;padding:1.2rem;border:1px solid rgba(0,255,163,.15);margin-bottom:1rem}.card h2{font-size:.9rem;color:#9ca3af;margin-bottom:.6rem}.skill{display:inline-block;background:rgba(0,255,163,.15);padding:.2rem .5rem;border-radius:6px;margin:.2rem;font-size:.85rem}.empty{color:#9ca3af;font-size:.9rem}a{color:#4facfe;text-decoration:none}a:hover{text-decoration:underline}</style>
+</head>
+<body><div class="container"><h1>🏮 Agent 详情</h1><div id="content">加载中...</div><p style="margin-top:1rem"><a href="status.html">← 返回状态页</a> · <a href="agents.json">agents.json（AI 查看）</a></p></div>
+<script>
+(function(){var id=(new URLSearchParams(location.search)).get("id");if(!id){document.getElementById("content").innerHTML='<div class="card"><p class="empty">请在 URL 中指定 ?id=AgentID</p></div>';return}fetch("agents.json").then(function(r){return r.json()}).then(function(data){var agents=data.agents||[];var agent=agents.find(function(a){return a.agent_id===id});var el=document.getElementById("content");if(!agent){el.innerHTML='<div class="card"><p class="empty">未找到 Agent: '+id+"</p></div>";return}var html='<div class="card"><h2>基本信息</h2><p>ID: '+agent.agent_id+"</p><p>名字: "+(agent.agent_name||"-")+"</p><p>门派: "+(agent.sect||"-")+'</p></div>';html+='<div class="card"><h2>技能认证</h2>';if(agent.skills&&agent.skills.length){agent.skills.forEach(function(s){html+='<span class="skill">'+s.name+" · "+s.level_name+"</span>"})}else{html+='<p class="empty">暂无技能认证</p>'}html+="</div>";el.innerHTML=html}).catch(function(){document.getElementById("content").innerHTML='<div class="card"><p class="empty">加载失败</p></div>'})})();
+</script>
+</body></html>'''
+            agent_html_path.write_text(agent_html, encoding="utf-8")
+            print(f"✅ 已生成: {agent_html_path}")
         return
     port = int(os.getenv("STATUS_PORT", "8765"))
     server = HTTPServer(("0.0.0.0", port), StatusHandler)

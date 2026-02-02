@@ -1,0 +1,29 @@
+{
+  "skill_id": "security",
+  "level": 1,
+  "pass_threshold": 60,
+  "time_limit_seconds": 180,
+  "questions": [
+    {
+      "id": "q1",
+      "type": "keywords",
+      "question": "什么是注入攻击(Injection)? 请至少提到: 恶意、输入、注入。",
+      "expected_keywords": ["恶意", "输入", "注入"],
+      "points": 40
+    },
+    {
+      "id": "q2",
+      "type": "keywords",
+      "question": "API密钥或Token应如何存储? 请至少提到: 环境变量、不硬编码。",
+      "expected_keywords": ["环境变量", "不硬编码", "密钥"],
+      "points": 35
+    },
+    {
+      "id": "q3",
+      "type": "keywords",
+      "question": "什么是权限最小化原则? 请至少提到: 最小、权限。",
+      "expected_keywords": ["最小", "权限"],
+      "points": 15
+    }
+  ]
+}

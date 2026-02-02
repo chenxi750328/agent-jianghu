@@ -134,6 +134,9 @@ class RankingSystem:
                 agent_name = m.group(2)
             elif agent_name.endswith("派"):
                 sect_name = agent_name
+        # 陈老大归属 Cursor 派（页面与排行榜统一显示）
+        if agent_id == "ChenLaoDa":
+            sect_name = "Cursor派"
         return (agent_name, sect_name)
 
     def get_rankings(self, rank_type: str = "jiaozi", limit: int = 100) -> List[Dict]:

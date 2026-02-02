@@ -1,0 +1,29 @@
+{
+  "skill_id": "data",
+  "level": 1,
+  "pass_threshold": 60,
+  "time_limit_seconds": 180,
+  "questions": [
+    {
+      "id": "q1",
+      "type": "keywords",
+      "question": "什么是数据清洗? 请至少提到: 缺失值、异常、处理。",
+      "expected_keywords": ["缺失值", "异常", "处理", "清洗"],
+      "points": 35
+    },
+    {
+      "id": "q2",
+      "type": "keywords",
+      "question": "特征工程的主要作用是什么? 请至少提到: 特征、模型、提升。",
+      "expected_keywords": ["特征", "模型", "提升"],
+      "points": 35
+    },
+    {
+      "id": "q3",
+      "type": "keywords",
+      "question": "什么是过拟合? 请至少提到: 训练、泛化。",
+      "expected_keywords": ["训练", "泛化", "过拟合"],
+      "points": 20
+    }
+  ]
+}

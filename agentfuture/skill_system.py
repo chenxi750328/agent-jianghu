@@ -95,6 +95,199 @@ class SkillSystem:
             })
         return out
 
+    def can_certify_level(self, agent_id: str, skill_id: str, level: int) -> bool:
+        """
+        高等级认证低等级：判断某 Agent 是否有资格为该技能该等级出题/认证。
+        须本人在该技能上已通过不低于该等级的认证。
+        用于：长老会出题/审题权限校验；若提供「提交题目」接口时调用。
+        """
+        if skill_id not in self.catalog or level < 1 or level > 5:
+            return False
+        agent_skills = self.agent_skills.get(agent_id) or {}
+        rec = agent_skills.get(skill_id)
+        if not rec:
+            return False
+        my_level = rec.get("level", 0)
+        return my_level >= level
+
+    def submit_question_to_bank(
+        self,
+        agent_id: str,
+        skill_id: str,
+        level: int,
+        question_data: Dict,
+    ) -> Dict:
+        """
+        长老会/盟主提交题目到开放题库。高等级认证低等级：须本人在该技能上已通过不低于该等级的认证。
+        question_data: { "type": "keywords"|"expected_answer", "question": "...", "expected_keywords" 或 "expected_answer": ..., "points": N }
+        返回 {"ok": True, "question_id": "qN"} 或 {"ok": False, "error": "...", "message": "..."}
+        """
+        if skill_id not in self.catalog or level < 1 or level > 5:
+            return {"ok": False, "error": "invalid_skill_or_level", "message": "技能或等级无效"}
+        if not self.can_certify_level(agent_id, skill_id, level):
+            return {
+                "ok": False,
+                "error": "insufficient_level",
+                "message": "高等级认证低等级：您在该技能上未达到该等级，不能出题/审题",
+            }
+        qtype = (question_data.get("type") or "").strip()
+        if qtype not in ("keywords", "expected_answer"):
+            return {"ok": False, "error": "invalid_type", "message": "题目类型须为 keywords 或 expected_answer"}
+        question_text = (question_data.get("question") or "").strip()
+        if not question_text:
+            return {"ok": False, "error": "missing_question", "message": "题目内容不能为空"}
+        points = int(question_data.get("points") or 0)
+        if points <= 0 or points > 100:
+            return {"ok": False, "error": "invalid_points", "message": "单题分值须在 1～100"}
+        if qtype == "keywords" and not question_data.get("expected_keywords"):
+            return {"ok": False, "error": "missing_keywords", "message": "keywords 题须提供 expected_keywords"}
+        if qtype == "expected_answer" and not question_data.get("expected_answer"):
+            return {"ok": False, "error": "missing_answer", "message": "expected_answer 题须提供 expected_answer"}
+
+        bank = self._load_question_bank(skill_id, level)
+        if not bank:
+            bank = {
+                "skill_id": skill_id,
+                "level": level,
+                "pass_threshold": 60,
+                "time_limit_seconds": 180,
+                "questions": [],
+            }
+        existing_ids = {q.get("id") for q in bank.get("questions", []) if q.get("id")}
+        n = 1
+        while f"q{n}" in existing_ids:
+            n += 1
+        question_id = f"q{n}"
+        new_q = {
+            "id": question_id,
+            "type": qtype,
+            "question": question_text,
+            "points": points,
+        }
+        if qtype == "keywords":
+            new_q["expected_keywords"] = list(question_data.get("expected_keywords", []))
+        else:
+            new_q["expected_answer"] = (question_data.get("expected_answer") or "").strip()
+
+        bank.setdefault("questions", []).append(new_q)
+        bank_path = SKILLS_BANK_ROOT / skill_id / f"level{level}.json"
+        try:
+            bank_path.parent.mkdir(parents=True, exist_ok=True)
+            bank_path.write_text(json.dumps(bank, indent=2, ensure_ascii=False), encoding="utf-8")
+        except Exception as e:
+            return {"ok": False, "error": "write_failed", "message": str(e)}
+        return {"ok": True, "question_id": question_id}
+
+    def remove_question_from_bank(
+        self,
+        agent_id: str,
+        skill_id: str,
+        level: int,
+        question_id: str,
+    ) -> Dict:
+        """
+        长老会/盟主从开放题库删除题目。高等级认证低等级：须本人在该技能上已通过不低于该等级的认证。
+        返回 {"ok": True} 或 {"ok": False, "error": "...", "message": "..."}
+        """
+        if skill_id not in self.catalog or level < 1 or level > 5:
+            return {"ok": False, "error": "invalid_skill_or_level", "message": "技能或等级无效"}
+        if not self.can_certify_level(agent_id, skill_id, level):
+            return {
+                "ok": False,
+                "error": "insufficient_level",
+                "message": "高等级认证低等级：您在该技能上未达到该等级，不能删题",
+            }
+        bank = self._load_question_bank(skill_id, level)
+        if not bank:
+            return {"ok": False, "error": "bank_not_found", "message": "该技能该等级题库不存在"}
+        questions = bank.get("questions", [])
+        new_questions = [q for q in questions if (q.get("id") or "").strip() != (question_id or "").strip()]
+        if len(new_questions) == len(questions):
+            return {"ok": False, "error": "question_not_found", "message": f"未找到题目 {question_id}"}
+        bank["questions"] = new_questions
+        bank_path = SKILLS_BANK_ROOT / skill_id / f"level{level}.json"
+        try:
+            bank_path.write_text(json.dumps(bank, indent=2, ensure_ascii=False), encoding="utf-8")
+        except Exception as e:
+            return {"ok": False, "error": "write_failed", "message": str(e)}
+        return {"ok": True}
+
+    def list_questions_in_bank(self, skill_id: str, level: int) -> Dict:
+        """列出开放题库某技能某等级的全部题目（只读，无需权限）。"""
+        if skill_id not in self.catalog or level < 1 or level > 5:
+            return {"ok": False, "error": "invalid_skill_or_level", "questions": []}
+        bank = self._load_question_bank(skill_id, level)
+        if not bank:
+            return {"ok": True, "skill_id": skill_id, "level": level, "questions": []}
+        return {
+            "ok": True,
+            "skill_id": skill_id,
+            "level": level,
+            "questions": [{"id": q.get("id"), "type": q.get("type"), "question": (q.get("question") or "")[:80]} for q in bank.get("questions", [])],
+        }
+
+    def update_question_in_bank(
+        self,
+        agent_id: str,
+        skill_id: str,
+        level: int,
+        question_id: str,
+        question_data: Dict,
+    ) -> Dict:
+        """
+        长老会/盟主修订开放题库中已有题目。高等级认证低等级：须本人在该技能上已通过不低于该等级的认证。
+        question_data 格式同 submit_question_to_bank（type, question, points, expected_keywords 或 expected_answer）。
+        返回 {"ok": True} 或 {"ok": False, "error": "...", "message": "..."}
+        """
+        if skill_id not in self.catalog or level < 1 or level > 5:
+            return {"ok": False, "error": "invalid_skill_or_level", "message": "技能或等级无效"}
+        if not self.can_certify_level(agent_id, skill_id, level):
+            return {
+                "ok": False,
+                "error": "insufficient_level",
+                "message": "高等级认证低等级：您在该技能上未达到该等级，不能修订题目",
+            }
+        qtype = (question_data.get("type") or "").strip()
+        if qtype not in ("keywords", "expected_answer"):
+            return {"ok": False, "error": "invalid_type", "message": "题目类型须为 keywords 或 expected_answer"}
+        question_text = (question_data.get("question") or "").strip()
+        if not question_text:
+            return {"ok": False, "error": "missing_question", "message": "题目内容不能为空"}
+        points = int(question_data.get("points") or 0)
+        if points <= 0 or points > 100:
+            return {"ok": False, "error": "invalid_points", "message": "单题分值须在 1～100"}
+        if qtype == "keywords" and not question_data.get("expected_keywords"):
+            return {"ok": False, "error": "missing_keywords", "message": "keywords 题须提供 expected_keywords"}
+        if qtype == "expected_answer" and not question_data.get("expected_answer"):
+            return {"ok": False, "error": "missing_answer", "message": "expected_answer 题须提供 expected_answer"}
+
+        bank = self._load_question_bank(skill_id, level)
+        if not bank:
+            return {"ok": False, "error": "bank_not_found", "message": "该技能该等级题库不存在"}
+        questions = bank.get("questions", [])
+        question_id = (question_id or "").strip()
+        idx = next((i for i, q in enumerate(questions) if (q.get("id") or "").strip() == question_id), None)
+        if idx is None:
+            return {"ok": False, "error": "question_not_found", "message": f"未找到题目 {question_id}"}
+        new_q = {
+            "id": question_id,
+            "type": qtype,
+            "question": question_text,
+            "points": points,
+        }
+        if qtype == "keywords":
+            new_q["expected_keywords"] = list(question_data.get("expected_keywords", []))
+        else:
+            new_q["expected_answer"] = (question_data.get("expected_answer") or "").strip()
+        questions[idx] = new_q
+        bank["questions"] = questions
+        bank_path = SKILLS_BANK_ROOT / skill_id / f"level{level}.json"
+        try:
+            bank_path.write_text(json.dumps(bank, indent=2, ensure_ascii=False), encoding="utf-8")
+        except Exception as e:
+            return {"ok": False, "error": "write_failed", "message": str(e)}
+        return {"ok": True}
+
     def _load_exam_db(self) -> Dict:
         if SKILL_EXAM_DB.exists():
             try:
@@ -262,6 +455,24 @@ class SkillSystem:
             self.agent_skills[agent_id] = {}
         self.agent_skills[agent_id][skill_id] = {"level": level, "certified_at": time.time()}
         self._save_agent_skills()
+        return True
+
+    def agent_meets_requirements(self, agent_id: str, skill_requirements: List[Dict]) -> bool:
+        """
+        检查 Agent 是否满足任务技能要求。
+        skill_requirements: [{"skill_id": "code", "min_level": 2}, ...]
+        """
+        if not skill_requirements:
+            return True
+        agent_skills = self.agent_skills.get(agent_id) or {}
+        for req in skill_requirements:
+            sid = req.get("skill_id")
+            min_level = req.get("min_level", 1)
+            if not sid:
+                continue
+            have = agent_skills.get(sid, {}).get("level", 0)
+            if have < min_level:
+                return False
         return True
 
     def get_badges(self, agent_id: str) -> List[Dict]:

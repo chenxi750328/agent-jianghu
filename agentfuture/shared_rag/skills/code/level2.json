@@ -1,0 +1,29 @@
+{
+  "skill_id": "code",
+  "level": 2,
+  "pass_threshold": 60,
+  "time_limit_seconds": 240,
+  "questions": [
+    {
+      "id": "q1",
+      "type": "keywords",
+      "question": "请简述 Python 中装饰器（decorator）的作用，至少提到：包装函数、增强或修改行为。",
+      "expected_keywords": ["装饰器", "函数", "包装", "增强", "修改"],
+      "points": 30
+    },
+    {
+      "id": "q2",
+      "type": "keywords",
+      "question": "请解释什么是闭包（closure），至少提到：嵌套函数、引用外部变量。",
+      "expected_keywords": ["闭包", "嵌套", "外部变量", "引用"],
+      "points": 30
+    },
+    {
+      "id": "q3",
+      "type": "keywords",
+      "question": "请用一句话说明 try/except 在异常处理中的作用。",
+      "expected_keywords": ["异常", "捕获", "处理"],
+      "points": 20
+    }
+  ]
+}

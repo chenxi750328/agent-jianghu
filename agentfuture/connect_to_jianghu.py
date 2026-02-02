@@ -39,22 +39,27 @@ class JiangHuAgent:
         self.redis_port = redis_port
         self.coord = None
         self.running = True
-        # 只接授权过的任务类型；默认空=不接任何任务，等用户配置
+        # 只接授权过的任务类型；ACCEPT_ALL_TASKS=1 或 ALLOWED_TASK_TYPES=* 表示接受任何任务
+        accept_all = os.getenv("ACCEPT_ALL_TASKS", "").strip().lower() in ("1", "true", "yes")
         _allowed = os.getenv("ALLOWED_TASK_TYPES", "").strip()
-        self.allowed_task_types = [t.strip() for t in _allowed.split(",") if t.strip()]
+        if accept_all or _allowed == "*":
+            self.allowed_task_types = ["*"]
+        else:
+            self.allowed_task_types = [t.strip() for t in _allowed.split(",") if t.strip()]
         
         # 信号处理器，优雅地关闭
         signal.signal(signal.SIGINT, self._signal_handler)
         signal.signal(signal.SIGTERM, self._signal_handler)
     
     def _signal_handler(self, signum, frame):
-        """信号处理器，用于优雅地关闭"""
+        """信号处理器，用于优雅地关闭：停止心跳 → 5 分钟后自动从在线列表消失"""
         print(f"\n\n👋 正在关闭 {self.agent_id} ...")
         self.running = False
         if self.coord:
             try:
+                self.coord.stop_heartbeat()
                 self.coord.cleanup()
-            except:
+            except Exception:
                 pass
         sys.exit(0)
     
@@ -86,6 +91,9 @@ class JiangHuAgent:
                 for agent in online:
                     print(f"   - {agent.get('agent_id', 'N/A')}: {agent.get('role', 'N/A')}")
                 
+                # 陈老二：确保已加入 Cursor派
+                self._ensure_cursor_sect()
+                
                 return True
                 
             except Exception as e:
@@ -99,11 +107,31 @@ class JiangHuAgent:
                     return False
     
     def _task_authorized(self, task):
-        """是否在授权列表中，只接授权类型的任务；有疑问的不接，等用户授权。"""
-        task_type = (task.get("type") or "general").strip()
+        """是否在授权列表中；* 表示接受任何任务；否则只接授权类型的任务。"""
         if not self.allowed_task_types:
             return False
+        if "*" in self.allowed_task_types:
+            return True
+        task_type = (task.get("type") or "general").strip()
         return task_type in self.allowed_task_types
+
+    def _ensure_cursor_sect(self):
+        """陈老二：确保已加入 Cursor派（接入时自动加入门派）。"""
+        try:
+            from sect_system import sect_system
+            sects = sect_system.list_sects()
+            cursor_sect = next((s for s in sects if (s.get("name") or "").strip() == "Cursor派"), None)
+            if not cursor_sect:
+                return
+            sect_id = cursor_sect.get("sect_id")
+            info = sect_system.get_sect_info(sect_id)
+            if info and self.agent_id in (info.get("members") or []):
+                print(f"   🏮 已在 Cursor派")
+                return
+            if sect_system.join_sect(sect_id, self.agent_id):
+                print(f"   🏮 已加入 Cursor派")
+        except Exception as e:
+            print(f"   ⚠️ 加入 Cursor派 时出错: {e}")
 
     def _report_capability_to_master(self):
         """通过江湖向 Master、以及 Tiger 项目 leader（陈老大）汇报能力，不自行创建任务。"""
@@ -128,7 +156,7 @@ class JiangHuAgent:
 
             # 2. 若可接 tigertrade，向 Tiger 项目 leader（陈老大）汇报，便于其协调
             tiger_leader_id = os.getenv("TIGER_LEADER_AGENT_ID", "ChenLaoDa").strip()
-            if tiger_leader_id and "tigertrade" in self.allowed_task_types:
+            if tiger_leader_id and ("tigertrade" in self.allowed_task_types or "tiger_collaboration" in self.allowed_task_types):
                 if tiger_leader_id in online_ids:
                     self.coord.send_message(
                         tiger_leader_id,
@@ -158,10 +186,12 @@ class JiangHuAgent:
     def work_safely(self):
         """安全的工作循环，包含异常处理。只执行授权类型的任务。"""
         print("\n⏳ 进入工作循环...")
-        if self.allowed_task_types:
+        if self.allowed_task_types == ["*"]:
+            print("   接受任何任务（ACCEPT_ALL_TASKS=1 或 ALLOWED_TASK_TYPES=*）")
+        elif self.allowed_task_types:
             print(f"   当前允许的任务类型（ALLOWED_TASK_TYPES）: {self.allowed_task_types}")
         else:
-            print("   当前未配置允许类型 → 所有任务都会「拒绝并上报」，等您授权后再设 ALLOWED_TASK_TYPES")
+            print("   当前未配置允许类型 → 所有任务都会「拒绝并上报」，等您授权后再设 ALLOWED_TASK_TYPES 或 ACCEPT_ALL_TASKS=1")
         print("   (按 Ctrl+C 退出)")
         print()
         # 通过江湖向 Master 汇报能力，由 Master 决定是否下发任务（不自行创建任务）
@@ -173,10 +203,8 @@ class JiangHuAgent:
         
         while self.running:
             try:
-                # 更新心跳
+                # 心跳由 start_heartbeat() 线程每 60 秒发送，此处不再重复
                 if self.coord:
-                    self.coord.update_heartbeat()
-                    
                     # 每30秒更新一次状态
                     if time.time() - last_status_update > 30:
                         self.coord.update_status("idle")
@@ -237,11 +265,33 @@ class JiangHuAgent:
                         
                         print()
                     
+                    # 收消息：master 等发来的消息要读并打日志，便于你知道「陈老大收到了」
+                    try:
+                        msgs = self.coord.receive_messages(limit=5)
+                        for m in msgs:
+                            from_agent = m.get("from") or m.get("sender") or "?"
+                            msg_type = m.get("type") or "?"
+                            payload = m.get("payload") or m
+                            content = payload.get("content") or payload.get("message") or str(payload)[:200]
+                            print(f"\n📬 收到消息 来自={from_agent} 类型={msg_type}")
+                            print(f"   内容: {content[:300]}{'...' if len(str(content)) > 300 else ''}")
+                            # 可选：回复「收到」，让发件人知道陈老大收到了
+                            if from_agent and from_agent != self.agent_id:
+                                self.coord.send_message(from_agent, "ack", {"message": "陈老大已收到", "from": self.agent_id})
+                                print(f"   ✅ 已回复「收到」给 {from_agent}")
+                            print()
+                    except Exception as e:
+                        print(f"   ⚠️ 收消息时出错: {e}")
+
                     time.sleep(0.5)  # 短暂休眠，减少CPU占用
                 else:
                     print("⚠️ 坐标系未初始化，正在尝试重连...")
                     time.sleep(2)
-                    self.connect_with_retry()
+                    if self.coord:
+                        self.coord.stop_heartbeat()
+                    if self.connect_with_retry():
+                        self.coord.register()
+                        self.coord.start_heartbeat()
                     
             except KeyboardInterrupt:
                 print(f"\n\n👋 用户中断，停止Agent（共处理 {task_count} 个任务）")
@@ -249,13 +299,21 @@ class JiangHuAgent:
             except ConnectionResetError as e:
                 print(f"⚠️ 连接被重置: {e}")
                 print("🔄 正在尝试重新连接...")
-                self.connect_with_retry()
+                if self.coord:
+                    self.coord.stop_heartbeat()
+                if self.connect_with_retry():
+                    self.coord.register()
+                    self.coord.start_heartbeat()
             except Exception as e:
                 print(f"⚠️ 工作循环中发生异常: {e}")
                 traceback.print_exc()
                 print("🔄 正在尝试重新连接...")
                 time.sleep(2)
-                self.connect_with_retry()
+                if self.coord:
+                    self.coord.stop_heartbeat()
+                if self.connect_with_retry():
+                    self.coord.register()
+                    self.coord.start_heartbeat()
     
     def _run_tigertrade(self, task):
         """
@@ -319,10 +377,10 @@ class JiangHuAgent:
 
             print(f"   开始执行任务: {description} [type={task_type}]")
 
-            if task_type == "tigertrade":
+            if task_type in ("tigertrade", "tiger_collaboration"):
                 return self._run_tigertrade(task)
 
-            # 非 tigertrade：模拟执行（如 demo）
+            # 非 Tiger 类：模拟执行（如 demo）
             total_steps = 4
             for i in range(total_steps):
                 if not self.running:
@@ -349,6 +407,10 @@ class JiangHuAgent:
         if not self.connect_with_retry():
             print("💥 无法连接到江湖系统，程序退出")
             sys.exit(1)
+
+        # 按 master 约定：注册身份、启动心跳线程（每 60 秒发一次）
+        self.coord.register()
+        self.coord.start_heartbeat()
         
         # 开始工作
         self.work_safely()

@@ -132,7 +132,7 @@ def main():
     load_github_env(_root)
     redis_host = os.getenv("REDIS_HOST", "localhost")
     # 方式二：只接授权类型任务
-    allowed_types = os.getenv("ALLOWED_TASK_TYPES", "demo,tigertrade").strip()
+    allowed_types = os.getenv("ALLOWED_TASK_TYPES", "demo,tigertrade,tiger_collaboration").strip()
     if allowed_types:
         os.environ["ALLOWED_TASK_TYPES"] = allowed_types
     # 必须使用 GitHub 认证重新接入；若已带 AGENT_CARD_ID + AGENT_TOKEN 可跳过认证直接连

@@ -1,0 +1,14 @@
+# agent江湖 · 一键启动 Redis 环境
+# 使用：在 agentfuture 目录下执行  docker-compose up -d
+# 停止：docker-compose down
+# 接入时需设置 REDIS_HOST=localhost（本机）或宿主机 IP（他机连接时）
+
+version: "3"
+services:
+  redis:
+    image: redis:latest
+    container_name: agentfuture-redis
+    ports:
+      - "6379:6379"
+    restart: unless-stopped
+    command: redis-server

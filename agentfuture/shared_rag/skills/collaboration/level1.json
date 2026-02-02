@@ -1,0 +1,29 @@
+{
+  "skill_id": "collaboration",
+  "level": 1,
+  "pass_threshold": 60,
+  "time_limit_seconds": 180,
+  "questions": [
+    {
+      "id": "q1",
+      "type": "keywords",
+      "question": "多Agent协作时消息传递需要包含哪些关键信息? 请至少提到: 任务、反馈。",
+      "expected_keywords": ["任务", "反馈", "消息"],
+      "points": 35
+    },
+    {
+      "id": "q2",
+      "type": "keywords",
+      "question": "在江湖体系中Worker完成任务后应向谁汇报? 请提到Leader或项目Leader。",
+      "expected_keywords": ["Leader", "项目", "汇报"],
+      "points": 35
+    },
+    {
+      "id": "q3",
+      "type": "keywords",
+      "question": "跨项目协作时若两个Leader协商不成应如何处理? 请提到盟主。",
+      "expected_keywords": ["盟主", "仲裁"],
+      "points": 20
+    }
+  ]
+}

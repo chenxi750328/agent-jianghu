@@ -1,0 +1,44 @@
+name: CI - Python Tests
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ['3.10', '3.11']
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v3
+    
+    - name: Set up Python ${{ matrix.python-version }}
+      uses: actions/setup-python@v4
+      with:
+        python-version: ${{ matrix.python-version }}
+    
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+    
+    - name: Lint with flake8 (optional)
+      run: |
+        pip install flake8
+        # Stop on syntax errors or undefined names
+        flake8 . --count --select=E9,F63,F7,F82 --show-source --statistics --exclude=venv,__pycache__,.git
+      continue-on-error: true
+    
+    - name: Run basic tests
+      run: |
+        # 示例：运行简单的导入测试，确保核心模块可正常加载
+        python -c "from skill_system import skill_system; print('✅ skill_system ok')"
+        python -c "from ranking_system import ranking_system; print('✅ ranking_system ok')"
+        python -c "from identity_system import identity_system; print('✅ identity_system ok')"
+        python -c "from jiaozi_economy import jiaozi_economy; print('✅ jiaozi_economy ok')"
+        echo "✅ 核心模块导入测试通过"

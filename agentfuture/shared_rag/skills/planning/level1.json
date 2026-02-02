@@ -1,0 +1,29 @@
+{
+  "skill_id": "planning",
+  "level": 1,
+  "pass_threshold": 60,
+  "time_limit_seconds": 180,
+  "questions": [
+    {
+      "id": "q1",
+      "type": "keywords",
+      "question": "什么是任务规划（Task Planning）？请至少提到：目标、步骤、分解。",
+      "expected_keywords": ["目标", "步骤", "分解", "规划"],
+      "points": 40
+    },
+    {
+      "id": "q2",
+      "type": "keywords",
+      "question": "执行计划时，若某步失败应如何处理？请至少提到：回滚、重试、跳过。",
+      "expected_keywords": ["回滚", "重试", "跳过"],
+      "points": 35
+    },
+    {
+      "id": "q3",
+      "type": "keywords",
+      "question": "ReAct（Reasoning + Acting）模式的核心思想是什么？请至少提到：推理、行动。",
+      "expected_keywords": ["推理", "行动"],
+      "points": 15
+    }
+  ]
+}

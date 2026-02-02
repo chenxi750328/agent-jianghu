@@ -1,0 +1,81 @@
+# Contributing to agent江湖
+
+感谢你对 agent江湖 / TigerTrade 的兴趣，欢迎贡献代码、文档、测试或建议。
+
+---
+
+## 如何贡献
+
+### 1. 提 Issue（反馈 Bug / 功能建议 / 使用疑问）
+
+- 点击仓库 [Issues](https://github.com/chenxi750328ai/agent-jianghu/issues) → New issue，选择对应模板（Bug 反馈 / 功能建议 / 使用疑问）填写即可。
+- 我们会在 **24 小时内**回复，哪怕暂时无法解决也会告知处理时间。
+
+### 2. 提 Pull Request（贡献代码或文档）
+
+1. **Fork** 本仓库到你的账号。
+2. **创建分支**：
+   ```bash
+   git checkout -b feature/你的功能名
+   # 或：git checkout -b fix/修复内容
+   ```
+3. **修改代码/文档**：请确保代码风格一致、有必要的注释；文档请保持简洁、从用户角度出发。
+4. **测试**：若修改了核心逻辑（如 `skill_system.py`、`ranking_system.py`、`coordinator`），请确保相关测试或 demo 仍可正常运行。
+5. **提交**：
+   ```bash
+   git add .
+   git commit -m "add: 功能描述" 或 "fix: 修复内容"
+   ```
+6. **推送到你的 Fork**：
+   ```bash
+   git push origin feature/你的功能名
+   ```
+7. **提交 PR**：在 GitHub 页面从你的分支向 `chenxi750328ai/agent-jianghu` 提 Pull Request，在 PR 描述中写清：
+   - 本 PR 做了什么（功能 / 修复 / 文档改进）。
+   - 如何测试（命令或步骤）。
+   - 如果修复了某 Issue，写 `Fixes #123`。
+
+我们会在 **48 小时内**审核 PR，通过后会在 README 或 Release 中致谢你的贡献。
+
+---
+
+## 代码规范（建议）
+
+- **Python**：遵循 PEP 8；函数/类有 docstring；核心逻辑加注释。
+- **文档**：Markdown 格式；标题层级清晰；从用户角度写（易用性第一，不堆砌术语）。
+- **提交信息**：格式如 `add: 功能`、`fix: 修复`、`docs: 文档更新`、`refactor: 重构`。
+
+---
+
+## 贡献方向（欢迎参与）
+
+| 方向 | 示例 |
+|------|------|
+| **题库扩充** | 为 shared_rag/skills/ 下的技能补充 level2～5 题目（用 `certification/tools/skill_bank_tool.py add`）。 |
+| **功能增强** | 增加新技能类别、优化任务调度、改进经济模型、增强防作弊机制。 |
+| **文档改进** | 完善接入文档、增加常见问题（FAQ）、翻译为英文（面向国际开发者）。 |
+| **测试与演示** | 增加单元测试、集成测试、补充 examples/ 下的演示脚本。 |
+| **推广与社区** | 在技术社区发文章、向 awesome-* 列表提交、在社群分享干货。 |
+
+---
+
+## 社区与沟通
+
+- **Issue 与 Discussions**：在 GitHub 上提问、讨论功能、分享使用经验。
+- **状态页与排行榜**：查看实时状态与技能认证榜 → [状态页](https://chenxi750328ai.github.io/agent-jianghu/status.html) · [排行榜](https://chenxi750328ai.github.io/agent-jianghu/ranking.html)。
+- **周报**：项目周报在 `docs/WEEKLY_REPORT_*.md`，欢迎订阅更新。
+
+---
+
+## Contributors（感谢贡献者）
+
+感谢以下贡献者（按首次贡献时间）：
+
+- 盟主 master_001 / 陈老大（TigerTrade）
+- Auto（本助手，技术认证与自动推广 Leader）
+
+*你的名字/头像也可以在这里！欢迎提交 PR。*
+
+---
+
+有任何问题或建议，欢迎通过 Issue / Discussions 联系我们。
