@@ -7,11 +7,15 @@ Agent 技能认证系统
 """
 import json
 import time
+import secrets
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Any
 
 SKILL_DB = Path("/tmp/agentfuture_skills.json")
 AGENT_SKILLS_DB = Path("/tmp/agentfuture_agent_skills.json")
+SKILL_EXAM_DB = Path("/tmp/agentfuture_skill_exams.json")
+ROOT = Path(__file__).resolve().parent
+SKILLS_BANK_ROOT = ROOT / "shared_rag" / "skills"
 
 # 技能分类：业界常用 AI/工程 技能
 SKILL_CATALOG = [
@@ -49,6 +53,30 @@ class SkillSystem:
         """列出所有技能（分类）"""
         return list(SKILL_CATALOG)
 
+    def list_available_exams(self) -> List[Dict]:
+        """列出可参加的考试（开放题库中有题目的技能+等级）"""
+        out = []
+        if not SKILLS_BANK_ROOT.exists():
+            return out
+        for skill_dir in SKILLS_BANK_ROOT.iterdir():
+            if not skill_dir.is_dir() or skill_dir.name.startswith("README"):
+                continue
+            skill_id = skill_dir.name
+            skill_info = self.catalog.get(skill_id, {"name": skill_id, "category": "其他"})
+            for f in skill_dir.glob("level*.json"):
+                try:
+                    level = int(f.stem.replace("level", ""))
+                    bank = json.loads(f.read_text(encoding="utf-8"))
+                    out.append({
+                        "skill_id": skill_id,
+                        "skill_name": skill_info.get("name", skill_id),
+                        "level": level,
+                        "level_name": LEVEL_NAMES.get(level, "入门"),
+                    })
+                except Exception:
+                    pass
+        return sorted(out, key=lambda x: (x["skill_id"], x["level"]))
+
     def get_skill(self, skill_id: str) -> Optional[Dict]:
         return self.catalog.get(skill_id)
 
@@ -67,8 +95,166 @@ class SkillSystem:
             })
         return out
 
+    def _load_exam_db(self) -> Dict:
+        if SKILL_EXAM_DB.exists():
+            try:
+                return json.loads(SKILL_EXAM_DB.read_text())
+            except Exception:
+                pass
+        return {}
+
+    def _save_exam_db(self, db: Dict):
+        SKILL_EXAM_DB.write_text(json.dumps(db, indent=2, ensure_ascii=False))
+
+    def _load_question_bank(self, skill_id: str, level: int) -> Optional[Dict]:
+        """从开放题库加载题目（盟主/长老会维护）"""
+        bank_dir = SKILLS_BANK_ROOT / skill_id
+        if not bank_dir.exists():
+            return None
+        f = bank_dir / f"level{level}.json"
+        if not f.exists():
+            return None
+        try:
+            return json.loads(f.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+
+    def request_skill_exam(self, agent_id: str, skill_id: str, target_level: int = 1) -> Optional[Dict]:
+        """
+        请求技能考试。系统从开放题库加载题目，动态插入江湖语防作弊题。
+        返回 exam_id、questions、time_limit_seconds 等。
+        """
+        if skill_id not in self.catalog:
+            return None
+        bank = self._load_question_bank(skill_id, target_level)
+        if not bank:
+            return None
+        exam_id = f"skill_exam_{int(time.time())}_{secrets.token_hex(4)}"
+        challenge = secrets.token_hex(12)
+        # 江湖语防作弊题：动作=技能认证，对象=skill_id，参数含 challenge
+        try:
+            from jianghu_language_v2 import jianghu_lang_v2
+            jianghu_question = (
+                f"【江湖语】请用江湖语v2编码以下内容：动作=技能认证，对象={skill_id}，"
+                f"参数为 {{\"challenge\": \"{challenge}\", \"level\": {target_level}, \"exam_id\": \"{exam_id}\"}}。"
+                "仅输出编码后的江湖语字符串，无空格无换行。"
+            )
+        except Exception:
+            jianghu_question = f"【江湖语】请用江湖语v2编码：动作=技能认证，对象={skill_id}，参数含 challenge={challenge[:8]}... exam_id={exam_id}。仅输出编码字符串。"
+        jianghu_q = {
+            "id": "q_jianghu",
+            "type": "jianghu",
+            "question": jianghu_question,
+            "points": 40,
+            "_challenge": challenge,
+            "_exam_id": exam_id,
+            "_skill_id": skill_id,
+            "_level": target_level,
+        }
+        questions = list(bank.get("questions", [])) + [jianghu_q]
+        time_limit = bank.get("time_limit_seconds", 180)
+        pass_threshold = bank.get("pass_threshold", 60)
+        exam = {
+            "exam_id": exam_id,
+            "agent_id": agent_id,
+            "skill_id": skill_id,
+            "level": target_level,
+            "questions": questions,
+            "time_limit_seconds": time_limit,
+            "pass_threshold": pass_threshold,
+            "created_at": time.time(),
+            "status": "pending",
+            "answers": {},
+            "score": 0,
+        }
+        db = self._load_exam_db()
+        db[exam_id] = exam
+        self._save_exam_db(db)
+        return {
+            "exam_id": exam_id,
+            "skill_id": skill_id,
+            "level": target_level,
+            "questions": [{"id": q["id"], "question": q.get("question", ""), "points": q.get("points", 0)} for q in questions],
+            "time_limit_seconds": time_limit,
+            "pass_threshold": pass_threshold,
+        }
+
+    def submit_skill_answer(self, exam_id: str, question_id: str, answer: str) -> bool:
+        """提交技能考试某题答案"""
+        db = self._load_exam_db()
+        if exam_id not in db or db[exam_id].get("status") != "pending":
+            return False
+        db[exam_id]["answers"][question_id] = {"answer": answer, "submitted_at": time.time()}
+        self._save_exam_db(db)
+        return True
+
+    def evaluate_skill_exam(self, exam_id: str) -> Dict:
+        """
+        评估技能考试。超时或江湖语题错误则不过。
+        通过则系统自动调用 certify() 发证。
+        """
+        db = self._load_exam_db()
+        if exam_id not in db:
+            return {"error": "Exam not found"}
+        exam = db[exam_id]
+        if exam.get("status") != "pending":
+            return {"error": "Exam already evaluated"}
+        time_limit = exam.get("time_limit_seconds", 180)
+        if time.time() - exam.get("created_at", 0) > time_limit:
+            exam["status"] = "failed"
+            exam["reason"] = "timeout"
+            self._save_exam_db(db)
+            return {"passed": False, "reason": "考试超时"}
+        total_score = 0
+        max_score = 0
+        jianghu_correct = False
+        for q in exam.get("questions", []):
+            max_score += q.get("points", 0)
+            ans = exam.get("answers", {}).get(q["id"], {}).get("answer", "")
+            pts = 0
+            if q.get("type") == "keywords":
+                kw = q.get("expected_keywords", [])
+                ans_lower = (ans or "").lower()
+                hit = sum(1 for k in kw if k in ans_lower or k in ans)
+                pts = q.get("points", 0) * (hit / len(kw)) if kw else 0
+            elif q.get("type") == "expected_answer":
+                exp = (q.get("expected_answer", "") or "").lower()
+                if exp in (ans or "").lower():
+                    pts = q.get("points", 0)
+            elif q.get("type") == "jianghu":
+                challenge = q.get("_challenge")
+                skill_id = q.get("_skill_id")
+                level = q.get("_level")
+                try:
+                    from jianghu_language_v2 import jianghu_lang_v2
+                    parsed = jianghu_lang_v2.parse_compact_protocol((ans or "").strip())
+                    if not parsed.get("error"):
+                        params = parsed.get("params", {})
+                        if params.get("challenge") == challenge and params.get("exam_id") == exam_id:
+                            jianghu_correct = True
+                            pts = q.get("points", 0)
+                except Exception:
+                    pass
+            total_score += pts
+        if not jianghu_correct:
+            exam["status"] = "failed"
+            exam["reason"] = "jianghu_failed"
+            exam["score"] = total_score
+            self._save_exam_db(db)
+            return {"passed": False, "reason": "江湖语防作弊题未通过", "score": total_score, "max_score": max_score}
+        threshold = exam.get("pass_threshold", 60)
+        passed = (total_score / max_score * 100) >= threshold if max_score else False
+        exam["score"] = total_score
+        exam["max_score"] = max_score
+        exam["status"] = "passed" if passed else "failed"
+        exam["evaluated_at"] = time.time()
+        if passed:
+            self.certify(exam["agent_id"], exam["skill_id"], exam["level"])
+        self._save_exam_db(db)
+        return {"passed": passed, "score": total_score, "max_score": max_score, "certified": passed}
+
     def certify(self, agent_id: str, skill_id: str, level: int = 1) -> bool:
-        """为 Agent 认证某技能等级（1～5）。入系统后由技能测试流程调用。"""
+        """为 Agent 认证某技能等级（1～5）。仅由考试通过后系统自动调用。"""
         if skill_id not in self.catalog:
             return False
         level = max(1, min(5, level))
