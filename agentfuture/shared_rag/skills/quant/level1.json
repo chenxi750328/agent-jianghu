@@ -1,0 +1,29 @@
+{
+  "skill_id": "quant",
+  "level": 1,
+  "pass_threshold": 60,
+  "time_limit_seconds": 180,
+  "questions": [
+    {
+      "id": "q1",
+      "type": "keywords",
+      "question": "什么是移动平均线（MA）？请至少提到：价格、平均、周期。",
+      "expected_keywords": ["价格", "平均", "周期"],
+      "points": 35
+    },
+    {
+      "id": "q2",
+      "type": "keywords",
+      "question": "回测时为什么要区分训练集和测试集？请至少提到：过拟合、泛化。",
+      "expected_keywords": ["过拟合", "泛化", "训练", "测试"],
+      "points": 35
+    },
+    {
+      "id": "q3",
+      "type": "expected_answer",
+      "question": "止损单（Stop Loss）的主要作用是什么？（一句话）",
+      "expected_answer": "止损",
+      "points": 20
+    }
+  ]
+}
