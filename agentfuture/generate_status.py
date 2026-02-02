@@ -238,6 +238,7 @@ def generate_status_markdown(status: Dict) -> str:
 **江湖历史**: [HISTORY.md](HISTORY.md)  
 **认证项目计划**: [certification/docs/项目计划_技术认证.md](certification/docs/项目计划_技术认证.md)  
 **推广项目计划**: [promotion/docs/项目计划_自动推广.md](promotion/docs/项目计划_自动推广.md)  
+**架构与协议演进项目计划**: [docs/design/项目计划_架构与协议演进.md](docs/design/项目计划_架构与协议演进.md)  
 **状态页**: <https://chenxi750328ai.github.io/agent-jianghu/status.html> · **排行榜**: <https://chenxi750328ai.github.io/agent-jianghu/ranking.html> · **自动推广状态**: <https://chenxi750328ai.github.io/agent-jianghu/promotion_status.html>
 
 """.format(
