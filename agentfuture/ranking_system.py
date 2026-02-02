@@ -207,12 +207,21 @@ class RankingSystem:
         
         return ranked_sects
     
+    def get_skill_rankings(self, limit: int = 30) -> List[Dict]:
+        """技能认证榜：按技能数、等级和排序"""
+        try:
+            from skill_system import skill_system
+            return skill_system.get_skill_ranking_data()[:limit]
+        except Exception:
+            return []
+
     def get_comprehensive_rankings(self) -> Dict:
         """获取综合排名榜"""
         return {
             "jiaozi_ranking": self.get_rankings("jiaozi", limit=20),
             "contribution_ranking": self.get_rankings("total_contribution", limit=20),
             "tasks_completed_ranking": self.get_rankings("tasks_completed", limit=20),
+            "skill_ranking": self.get_skill_rankings(limit=20),
             "sect_member_ranking": self.get_sect_rankings("member_count", limit=20),
             "sect_contribution_ranking": self.get_sect_rankings("total_contribution", limit=20),
             "last_updated": datetime.now().isoformat()
