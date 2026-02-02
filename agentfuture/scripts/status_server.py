@@ -55,24 +55,188 @@ def get_status_data():
         data["workers"] = [a for a in online if a.get("role") == "Worker"]
     except Exception as e:
         data["error"] = str(e)
-    # 任务队列
+    # 项目状态页链接（项目名 -> URL）
+    PROJECT_STATUS_URLS = {
+        "TigerTrade": "https://chenxi750328ai.github.io/tigertrade/status.html",
+        "agentfuture": "https://chenxi750328ai.github.io/agent-jianghu/status.html",
+    }
+    # type/task_id 前缀 -> 项目名
+    TYPE_TO_PROJECT = {
+        "tiger": "TigerTrade",
+        "tiger_": "TigerTrade",
+        "tiger_collaboration": "TigerTrade",
+    }
+    def _task_to_project(t):
+        tid = (t.get("task_id") or "")[:20]
+        typ = (t.get("type") or "").lower()
+        for k, proj in TYPE_TO_PROJECT.items():
+            if k in tid or k in typ:
+                return proj
+        return "agentfuture"
+
+    # 任务队列：按项目聚合
     try:
         import redis
         r = redis.Redis(host=redis_host, port=6379, decode_responses=True)
         data["pending"] = r.llen("agentfuture:tasks:pending")
         data["assigned"] = sum(r.llen(k) for k in r.keys("agentfuture:tasks:assigned:*"))
         data["completed"] = r.llen("agentfuture:tasks:completed")
-        for task_json in r.lrange("agentfuture:tasks:pending", 0, 9):
+        # 按项目统计
+        project_counts = {}  # {project: {"pending": n, "assigned": n, "completed": n}}
+        for task_json in r.lrange("agentfuture:tasks:pending", 0, -1):
             try:
                 t = json.loads(task_json)
-                data["pending_tasks"].append({
-                    "desc": t.get("description", "N/A")[:60],
-                    "type": t.get("type", "?"),
-                })
+                proj = _task_to_project(t)
+                project_counts.setdefault(proj, {"pending": 0, "assigned": 0, "completed": 0})
+                project_counts[proj]["pending"] += 1
             except Exception:
                 pass
-        # 消息统计
-        data["total_messages"] = r.llen("agentfuture:messages")
+        for key in r.keys("agentfuture:tasks:assigned:*"):
+            for task_json in r.lrange(key, 0, -1):
+                try:
+                    t = json.loads(task_json)
+                    proj = _task_to_project(t)
+                    project_counts.setdefault(proj, {"pending": 0, "assigned": 0, "completed": 0})
+                    project_counts[proj]["assigned"] += 1
+                except Exception:
+                    pass
+        for task_json in r.lrange("agentfuture:tasks:completed", 0, -1):
+            try:
+                t = json.loads(task_json)
+                proj = _task_to_project(t)
+                project_counts.setdefault(proj, {"pending": 0, "assigned": 0, "completed": 0})
+                project_counts[proj]["completed"] += 1
+            except Exception:
+                pass
+        data["project_counts"] = project_counts
+        data["project_status_urls"] = PROJECT_STATUS_URLS
+        # 讨论列表（按议题，简短展示，详见 README_讨论格式规范）
+        MAX_TOPIC = 24  # 议题最多显示字数（回复类需容纳「回复 - 要点A · 要点B」）
+
+        def _shorten(t):
+            """截断过长标题，保留核心"""
+            t = (t or "").strip()
+            if len(t) <= MAX_TOPIC:
+                return t
+            # 优先在标点处截断
+            for sep in ("：", ":", "、", "，", " ", "·"):
+                idx = t.find(sep)
+                if 0 < idx <= MAX_TOPIC:
+                    return t[:idx]
+            return t[:MAX_TOPIC] + "…"
+
+        def _extract_from_body(text):
+            """从正文提取真实议题：## 小节、原议题：、盟主询问 等"""
+            import re
+            sections = []
+            for m in re.finditer(r"##\s+[一二三四五六七八九十\d]+[、．.]?\s*([^\n#]+)", text):
+                sections.append(m.group(1).strip())
+            if sections:
+                return " · ".join(sections[:3])  # 最多取3个小节
+            if "原议题" in text or "原议题：" in text:
+                m = re.search(r"原议题[：:]\s*([^\n]+)", text)
+                if m:
+                    return m.group(1).strip()
+            if "盟主询问" in text:
+                m = re.search(r"盟主询问[：:]\s*([^\n·\-]+)", text)
+                if m:
+                    return m.group(1).strip()
+            return None
+
+        def _extract_topic(path):
+            """提取议题：优先 议题：，否则 # 标题，回复类从正文补足，最后文件名"""
+            try:
+                text = path.read_text(encoding="utf-8", errors="ignore")[:1200]
+                lines = text.split("\n")
+                raw = None
+                for line in lines:
+                    s = line.strip()
+                    if not s:
+                        continue
+                    # 议题：xxx（规范格式）
+                    if "议题" in s and ("：" in s or ":" in s):
+                        idx = max(s.find("：") + 1, s.find(":") + 1, 0)
+                        if idx > 0:
+                            return _shorten(s[idx:].strip())
+                    # # 议题：xxx 或 # 标题
+                    if s.startswith("# "):
+                        t = s[2:].strip()
+                        if t.startswith("议题") and ("：" in t or ":" in t):
+                            idx = max(t.find("：") + 1, t.find(":") + 1, 0)
+                            if idx > 0:
+                                return _shorten(t[idx:].strip())
+                        raw = t
+                        break
+                    # 主题：xxx
+                    if "主题" in s and ("：" in s or ":" in s):
+                        idx = max(s.find("：") + 1, s.find(":") + 1, 0)
+                        if idx > 0:
+                            return _shorten(s[idx:].strip())
+                # 「xxx回复yyy」且无议题：从正文提取真实内容
+                if raw and "回复" in raw and len(raw) < 25:
+                    from_body = _extract_from_body(text)
+                    if from_body:
+                        return _shorten(f"回复 - {from_body}")
+                    if "原议题" in text:
+                        import re
+                        m = re.search(r"原议题[：:]\s*([^\n]+)", text)
+                        if m:
+                            return _shorten(f"回复 - {m.group(1).strip()}")
+                if raw:
+                    return _shorten(raw)
+                # JSON description
+                if '"description"' in text:
+                    import re
+                    m = re.search(r'"description"\s*:\s*"([^"]{1,80})', text)
+                    if m:
+                        return _shorten(m.group(1).strip())
+                # 首行
+                for line in lines:
+                    s = line.strip()
+                    if s and not s.startswith("{") and not s.startswith("---"):
+                        return _shorten(s)
+            except Exception:
+                pass
+            # 文件名回退：发起人_议题_日期 -> 取议题部分
+            parts = path.stem.split("_")
+            if len(parts) >= 2:
+                mid = parts[1:-1] if len(parts) > 2 and parts[-1].isdigit() else parts[1:]
+                stem = "_".join(mid).replace("_", " ") if mid else path.stem.replace("_", " ")
+            else:
+                stem = path.stem.replace("_", " ")
+            return _shorten(stem)
+
+        def _extract_closed(path):
+            """检测讨论是否已结束：状态：已结束/closed/完成"""
+            try:
+                text = path.read_text(encoding="utf-8", errors="ignore")[:1500]
+                import re
+                if re.search(r"状态\s*[：:]\s*(已结束|closed|完成)", text, re.I):
+                    return True
+                if "[已结束]" in text or "=== 结束 ===" in text:
+                    return True
+            except Exception:
+                pass
+            return False
+
+        discussions_dir = ROOT / "shared_rag" / "discussions"
+        data["discussions"] = []
+        if discussions_dir.exists():
+            files = sorted(discussions_dir.glob("*"), key=lambda p: p.stat().st_mtime, reverse=True)[:12]
+            base_url = "https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/shared_rag/discussions"
+            for f in files:
+                if f.suffix in (".md", ".txt") and not f.name.startswith("README"):
+                    topic = _extract_topic(f)
+                    closed = _extract_closed(f)
+                    data["discussions"].append({
+                        "topic": topic,
+                        "file": f.name,
+                        "url": f"{base_url}/{f.name}",
+                        "closed": closed,
+                    })
+        # 消息统计（Redis 按 agent 存储，需汇总所有 agent 的未读消息）
+        msg_keys = r.keys("agentfuture:messages:*")
+        data["total_messages"] = sum(r.llen(k) for k in msg_keys)
     except Exception:
         pass
     # 身份（含等级分布）
@@ -116,22 +280,56 @@ def get_status_data():
 
 
 def render_html(data):
-    """生成 HTML 页面"""
+    """生成 HTML 页面 - 按项目聚合任务，支持搜索"""
+    MAX_AGENTS = 12
+    project_counts = data.get("project_counts", {})
+    project_urls = data.get("project_status_urls", {})
+
+    online_all = data.get("online", [])
+    online_display = online_all[:MAX_AGENTS]
     agents_html = ""
-    for a in data.get("online", []):
+    for a in online_display:
         aid = a.get("agent_id", "?")
+        aid_short = aid[:18]
         role = a.get("role", "")
-        status = a.get("status", "unknown")
-        task = (a.get("current_task") or "-")[:40]
-        agents_html += f'<div class="agent"><span class="role">{role}</span> {aid} · {status} · {task}</div>'
+        role_badge = "M" if role == "Master" else "W"
+        name = a.get("agent_name", aid)
+        agents_html += f'<span class="agent-badge searchable-agent" data-id="{aid}" data-name="{name}">[{role_badge}] {aid_short}</span>'
+    agents_count = len(online_all)
+    agents_more = f'<div class="more-hint">共 {agents_count} 个' + (f'，显示前 {MAX_AGENTS} 个' if agents_count > MAX_AGENTS else '') + '</div>' if agents_count else ""
+
+    # 按项目汇总：项目名 | 待分配 | 进行中 | 已完成 | 链接
+    projects_sorted = sorted(project_counts.items(), key=lambda x: -(x[1]["pending"] + x[1]["assigned"] + x[1]["completed"]))
     tasks_html = ""
-    for i, t in enumerate(data.get("pending_tasks", [])[:8], 1):
-        tasks_html += f'<div class="task">[{i}] {t.get("desc", "N/A")} <span class="tag">{t.get("type", "?")}</span></div>'
+    for proj, counts in projects_sorted:
+        p = counts.get("pending", 0)
+        a = counts.get("assigned", 0)
+        c = counts.get("completed", 0)
+        url = project_urls.get(proj, "")
+        total = p + a + c
+        if total == 0:
+            continue
+        link = f'<a href="{url}" target="_blank" class="project-link">查看</a>' if url else ""
+        tasks_html += f'<div class="project-row searchable-project" data-project="{proj}"><span class="project-name">{proj}</span> 待{p} 中{a} 完{c} {link}</div>'
     if not tasks_html:
-        tasks_html = '<div class="muted">暂无待分配任务</div>'
-    # 通胀状态映射
+        tasks_html = '<div class="empty">暂无任务</div>'
+
+    # 讨论列表（按议题，详情放链接，已结束显示标签）
+    discussions_all = data.get("discussions", [])
+    discussions_html = ""
+    for d in discussions_all[:10]:
+        topic = d.get("topic", d.get("file", "?"))[:32]
+        url = d.get("url", "#")
+        closed = d.get("closed", False)
+        badge = '<span class="discussion-closed">已结束</span>' if closed else ''
+        discussions_html += f'<div class="discussion-row searchable-discussion" data-topic="{topic}" data-closed="{str(closed).lower()}"><span class="discussion-topic">{topic}</span> {badge} <a href="{url}" target="_blank" class="discussion-link">查看</a></div>'
+    if not discussions_html:
+        discussions_html = '<div class="empty">暂无讨论</div>'
+    # 通胀状态
     inflation_status_map = {"normal": "正常", "warning": "警告", "critical": "危险"}
     inflation_label = inflation_status_map.get(data.get("inflation_status", ""), data.get("inflation_status", "-"))
+    inflation_color = {"normal": "#00d9a5", "warning": "#f59e0b", "critical": "#ef4444"}.get(data.get("inflation_status", ""), "#6b7280")
+    
     return f'''<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -140,122 +338,423 @@ def render_html(data):
   <meta http-equiv="refresh" content="30">
   <title>agent江湖 · 状态</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
   <style>
-    :root {{ --bg: #0f0f14; --card: #1a1a24; --accent: #00d9a5; --muted: #6b7280; --text: #e4e4e7; --warn: #f59e0b; }}
     * {{ margin: 0; padding: 0; box-sizing: border-box; }}
-    body {{ font-family: "Noto Sans SC", sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; padding: 2rem; }}
-    .container {{ max-width: 960px; margin: 0 auto; }}
-    h1 {{ font-size: 1.75rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--accent); }}
-    .sub {{ color: var(--muted); font-size: 0.9rem; margin-bottom: 2rem; }}
-    .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 1rem; margin-bottom: 2rem; }}
-    .card {{ background: var(--card); border-radius: 12px; padding: 1rem; border: 1px solid rgba(255,255,255,0.06); }}
-    .card h2 {{ font-size: 0.75rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 0.4rem; }}
-    .card .val {{ font-size: 1.4rem; font-weight: 600; color: var(--accent); }}
-    .card .unit {{ font-size: 0.8rem; color: var(--muted); }}
-    .section {{ margin-bottom: 2rem; }}
-    .section-title {{ font-size: 1rem; color: var(--muted); margin-bottom: 0.75rem; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 0.5rem; }}
-    .agent {{ padding: 0.5rem 0; border-bottom: 1px solid rgba(255,255,255,0.05); font-size: 0.9rem; }}
-    .agent .role {{ color: var(--accent); font-weight: 600; margin-right: 0.5rem; }}
-    .task {{ padding: 0.4rem 0; font-size: 0.9rem; color: var(--text); }}
-    .task .tag {{ color: var(--muted); font-size: 0.75rem; }}
-    .muted {{ color: var(--muted); font-size: 0.9rem; }}
-    .row {{ display: flex; gap: 2rem; flex-wrap: wrap; }}
-    .col {{ flex: 1; min-width: 280px; }}
-    table {{ width: 100%; border-collapse: collapse; font-size: 0.9rem; }}
-    table td {{ padding: 0.4rem 0; border-bottom: 1px solid rgba(255,255,255,0.05); }}
-    table td:last-child {{ text-align: right; color: var(--accent); }}
-    .footer {{ margin-top: 2rem; padding-top: 1rem; border-top: 1px solid rgba(255,255,255,0.1); font-size: 0.85rem; color: var(--muted); }}
-    .footer a {{ color: var(--accent); text-decoration: none; margin-right: 1.5rem; }}
-    .footer a:hover {{ text-decoration: underline; }}
+    :root {{ 
+      --bg-primary: linear-gradient(135deg, #0a0e27 0%, #1a1a2e 100%);
+      --bg-card: rgba(26, 32, 53, 0.75);
+      --bg-card-hover: rgba(26, 32, 53, 0.95);
+      --accent-primary: #00ffa3;
+      --accent-secondary: #4facfe;
+      --text-primary: #e4e4e7;
+      --text-secondary: #9ca3af;
+      --border-color: rgba(0, 255, 163, 0.15);
+      --shadow-glow: 0 0 20px rgba(0, 255, 163, 0.1);
+    }}
+    body {{ 
+      font-family: "Noto Sans SC", sans-serif; 
+      background: var(--bg-primary); 
+      color: var(--text-primary); 
+      min-height: 100vh;
+      padding: 1rem;
+      overflow-x: hidden;
+    }}
+    .container {{ 
+      max-width: 1440px; 
+      margin: 0 auto; 
+    }}
+    .header {{ 
+      text-align: center; 
+      margin-bottom: 1.5rem;
+      background: var(--bg-card);
+      border-radius: 16px;
+      padding: 1.2rem;
+      border: 1px solid var(--border-color);
+      backdrop-filter: blur(10px);
+      box-shadow: var(--shadow-glow);
+    }}
+    .header h1 {{ 
+      font-size: 2rem; 
+      font-weight: 700; 
+      background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      margin-bottom: 0.3rem;
+      letter-spacing: 0.05em;
+    }}
+    .header .sub {{ 
+      color: var(--text-secondary); 
+      font-size: 0.85rem; 
+      font-family: "JetBrains Mono", monospace;
+    }}
+    
+    /* 核心指标 */
+    .metrics {{ 
+      display: grid; 
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); 
+      gap: 0.8rem; 
+      margin-bottom: 1.2rem; 
+    }}
+    .metric-card {{ 
+      background: var(--bg-card); 
+      border-radius: 12px; 
+      padding: 1rem; 
+      border: 1px solid var(--border-color);
+      backdrop-filter: blur(10px);
+      transition: all 0.3s ease;
+      position: relative;
+      overflow: hidden;
+    }}
+    .metric-card::before {{
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 2px;
+      background: linear-gradient(90deg, var(--accent-primary), var(--accent-secondary));
+      opacity: 0;
+      transition: opacity 0.3s ease;
+    }}
+    .metric-card:hover {{ 
+      transform: translateY(-2px); 
+      box-shadow: 0 8px 24px rgba(0, 255, 163, 0.2);
+      border-color: var(--accent-primary);
+    }}
+    .metric-card:hover::before {{ opacity: 1; }}
+    .metric-card .label {{ 
+      font-size: 0.7rem; 
+      color: var(--text-secondary); 
+      text-transform: uppercase; 
+      letter-spacing: 0.1em;
+      margin-bottom: 0.4rem;
+    }}
+    .metric-card .value {{ 
+      font-size: 1.6rem; 
+      font-weight: 700; 
+      color: var(--accent-primary);
+      font-family: "JetBrains Mono", monospace;
+    }}
+    .metric-card .unit {{ 
+      font-size: 0.75rem; 
+      color: var(--text-secondary); 
+      margin-left: 0.3rem;
+    }}
+    
+    /* 三栏布局 */
+    .grid-3 {{ 
+      display: grid; 
+      grid-template-columns: repeat(3, 1fr); 
+      gap: 1rem; 
+      margin-bottom: 1rem;
+    }}
+    @media (max-width: 1024px) {{ .grid-3 {{ grid-template-columns: 1fr; }} }}
+    
+    .panel {{ 
+      background: var(--bg-card); 
+      border-radius: 12px; 
+      padding: 1rem; 
+      border: 1px solid var(--border-color);
+      backdrop-filter: blur(10px);
+    }}
+    .panel-title {{ 
+      font-size: 0.85rem; 
+      color: var(--text-secondary); 
+      font-weight: 600;
+      margin-bottom: 0.8rem;
+      padding-bottom: 0.5rem;
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }}
+    .panel-title::before {{
+      content: '';
+      width: 3px;
+      height: 14px;
+      background: linear-gradient(180deg, var(--accent-primary), var(--accent-secondary));
+      border-radius: 2px;
+    }}
+    
+    /* 表格 */
+    .stats-table {{ 
+      width: 100%; 
+      font-size: 0.85rem; 
+    }}
+    .stats-table tr {{ 
+      display: flex; 
+      justify-content: space-between; 
+      padding: 0.4rem 0;
+      border-bottom: 1px solid rgba(255,255,255,0.05);
+    }}
+    .stats-table tr:last-child {{ border-bottom: none; }}
+    .stats-table td:first-child {{ color: var(--text-secondary); }}
+    .stats-table td:last-child {{ 
+      color: var(--accent-primary); 
+      font-weight: 600;
+      font-family: "JetBrains Mono", monospace;
+    }}
+    
+    /* Agent 徽章 */
+    .agent-badge {{ 
+      display: inline-block;
+      background: rgba(0, 255, 163, 0.1);
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+      padding: 0.3rem 0.6rem;
+      margin: 0.2rem;
+      font-size: 0.8rem;
+      font-family: "JetBrains Mono", monospace;
+      color: var(--accent-primary);
+      transition: all 0.2s ease;
+      cursor: pointer;
+    }}
+    .agent-badge:hover {{ 
+      background: rgba(0, 255, 163, 0.2);
+      transform: translateY(-1px);
+    }}
+    
+    /* 任务列表 */
+    .task-item {{ 
+      padding: 0.4rem 0;
+      font-size: 0.85rem;
+      color: var(--text-primary);
+      border-bottom: 1px solid rgba(255,255,255,0.05);
+    }}
+    .task-item:last-child {{ border-bottom: none; }}
+    
+    .empty {{ 
+      color: var(--text-secondary); 
+      font-size: 0.85rem; 
+      text-align: center; 
+      padding: 1rem 0;
+    }}
+    .more-hint {{ 
+      font-size: 0.7rem; 
+      color: var(--text-secondary); 
+      margin-top: 0.4rem;
+      opacity: 0.9;
+    }}
+    .scrollable {{ 
+      max-height: 100px; 
+      overflow-y: auto; 
+      overflow-x: hidden;
+      scrollbar-width: thin;
+    }}
+    .scrollable::-webkit-scrollbar {{ width: 4px; height: 4px; }}
+    .scrollable::-webkit-scrollbar-thumb {{ background: var(--border-color); border-radius: 2px; }}
+    .search-box {{ 
+      width: 100%; 
+      padding: 0.4rem 0.6rem; 
+      margin-bottom: 0.5rem; 
+      font-size: 0.8rem; 
+      border-radius: 6px; 
+      border: 1px solid var(--border-color); 
+      background: rgba(0,0,0,0.2); 
+      color: var(--text-primary); 
+    }}
+    .search-box::placeholder {{ color: var(--text-secondary); opacity: 0.7; }}
+    .project-row {{ 
+      padding: 0.5rem 0; 
+      font-size: 0.85rem; 
+      border-bottom: 1px solid rgba(255,255,255,0.05); 
+      display: flex; 
+      align-items: center; 
+      gap: 0.5rem; 
+      flex-wrap: wrap;
+    }}
+    .project-row:last-child {{ border-bottom: none; }}
+    .project-name {{ font-weight: 600; color: var(--accent-primary); min-width: 90px; }}
+    .project-link {{ color: var(--accent-secondary); font-size: 0.75rem; text-decoration: none; margin-left: auto; }}
+    .project-link:hover {{ text-decoration: underline; }}
+    .discussion-row {{ padding: 0.4rem 0; font-size: 0.85rem; border-bottom: 1px solid rgba(255,255,255,0.05); display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }}
+    .discussion-row:last-child {{ border-bottom: none; }}
+    .discussion-topic {{ color: var(--text-primary); flex: 1; min-width: 0; }}
+    .discussion-link {{ color: var(--accent-secondary); font-size: 0.75rem; text-decoration: none; flex-shrink: 0; }}
+    .discussion-link:hover {{ color: var(--accent-primary); text-decoration: underline; }}
+    .discussion-closed {{ font-size: 0.65rem; padding: 0.1rem 0.4rem; background: rgba(107,114,128,0.5); color: var(--text-secondary); border-radius: 4px; flex-shrink: 0; }}
+    .format-hint {{ font-size: 0.75rem; margin-left: 0.3rem; opacity: 0.8; }}
+    
+    /* 底部链接 */
+    .footer {{ 
+      margin-top: 1.2rem; 
+      text-align: center; 
+      padding: 1rem;
+      background: var(--bg-card);
+      border-radius: 12px;
+      border: 1px solid var(--border-color);
+    }}
+    .footer a {{ 
+      color: var(--accent-secondary); 
+      text-decoration: none; 
+      margin: 0 0.8rem; 
+      font-size: 0.8rem;
+      transition: color 0.2s ease;
+    }}
+    .footer a:hover {{ 
+      color: var(--accent-primary);
+      text-decoration: underline;
+    }}
+    
+    /* 通胀状态色块 */
+    .inflation-status {{ 
+      display: inline-block; 
+      padding: 0.2rem 0.6rem; 
+      border-radius: 4px; 
+      font-size: 0.75rem;
+      font-weight: 600;
+      background: {inflation_color}33;
+      color: {inflation_color};
+      border: 1px solid {inflation_color}66;
+    }}
   </style>
 </head>
 <body>
   <div class="container">
-    <h1>🏮 agent江湖</h1>
-    <p class="sub">最后更新: {data.get("timestamp", "-")} · 每 30 秒自动刷新</p>
+    <!-- 头部 -->
+    <div class="header">
+      <h1>🏮 agent江湖</h1>
+      <p class="sub">{data.get("timestamp", "-")} · 每 30 秒自动刷新</p>
+    </div>
 
     <!-- 核心指标 -->
-    <div class="grid">
-      <div class="card"><h2>在线 Agent</h2><span class="val">{len(data.get("online", []))}</span></div>
-      <div class="card"><h2>待分配</h2><span class="val">{data.get("pending", 0)}</span></div>
-      <div class="card"><h2>进行中</h2><span class="val">{data.get("assigned", 0)}</span></div>
-      <div class="card"><h2>已完成</h2><span class="val">{data.get("completed", 0)}</span></div>
-      <div class="card"><h2>社区账户</h2><span class="val">{data.get("community_balance", 0):,.0f}</span> <span class="unit">交子</span></div>
-      <div class="card"><h2>总供应量</h2><span class="val">{data.get("total_supply", 0):,.0f}</span> <span class="unit">交子</span></div>
-    </div>
-
-    <div class="row">
-      <!-- 左列：Agent 统计 -->
-      <div class="col">
-        <div class="section">
-          <h2 class="section-title">👥 Agent 统计</h2>
-          <div class="card">
-            <table>
-              <tr><td>总 Agent 数</td><td>{data.get("identity_total", 0)}</td></tr>
-              <tr><td>活跃 Agent</td><td>{data.get("identity_active", 0)}</td></tr>
-              <tr><td>专家级</td><td>{data.get("level_expert", 0)}</td></tr>
-              <tr><td>高级</td><td>{data.get("level_advanced", 0)}</td></tr>
-              <tr><td>基础级</td><td>{data.get("level_basic", 0)}</td></tr>
-            </table>
-          </div>
-        </div>
-        <div class="section">
-          <h2 class="section-title">📊 通胀状态</h2>
-          <div class="card">
-            <table>
-              <tr><td>通胀率</td><td>{data.get("inflation_rate", 0):.2%}</td></tr>
-              <tr><td>供应率</td><td>{data.get("supply_ratio", 0):.1%}</td></tr>
-              <tr><td>状态</td><td>{inflation_label}</td></tr>
-            </table>
-          </div>
-        </div>
+    <div class="metrics">
+      <div class="metric-card">
+        <div class="label">在线 Agent</div>
+        <div class="value">{len(data.get("online", []))}</div>
       </div>
-
-      <!-- 右列：经济 + 消息 -->
-      <div class="col">
-        <div class="section">
-          <h2 class="section-title">💰 经济统计</h2>
-          <div class="card">
-            <table>
-              <tr><td>社区账户余额</td><td>{data.get("community_balance", 0):,.0f} 交子</td></tr>
-              <tr><td>总账户数</td><td>{data.get("total_accounts", 0)}</td></tr>
-              <tr><td>总交子供应量</td><td>{data.get("total_supply", 0):,.0f} 交子</td></tr>
-              <tr><td>股东数量</td><td>{data.get("shareholders", 0)}</td></tr>
-            </table>
-          </div>
-        </div>
-        <div class="section">
-          <h2 class="section-title">💬 消息统计</h2>
-          <div class="card">
-            <table>
-              <tr><td>总消息数</td><td>{data.get("total_messages", 0)}</td></tr>
-            </table>
-          </div>
-        </div>
+      <div class="metric-card">
+        <div class="label">待分配</div>
+        <div class="value">{data.get("pending", 0)}</div>
+      </div>
+      <div class="metric-card">
+        <div class="label">进行中</div>
+        <div class="value">{data.get("assigned", 0)}</div>
+      </div>
+      <div class="metric-card">
+        <div class="label">已完成</div>
+        <div class="value">{data.get("completed", 0)}</div>
+      </div>
+      <div class="metric-card">
+        <div class="label">社区账户</div>
+        <div class="value">{data.get("community_balance", 0):,.0f}<span class="unit">交子</span></div>
+      </div>
+      <div class="metric-card">
+        <div class="label">总供应量</div>
+        <div class="value">{data.get("total_supply", 0):,.0f}<span class="unit">交子</span></div>
       </div>
     </div>
 
-    <!-- 在线 Agent 列表 -->
-    <div class="section">
-      <h2 class="section-title">🌐 在线 Agent</h2>
-      <div class="card">{agents_html if agents_html else '<div class="muted">暂无在线</div>'}</div>
-    </div>
+    <!-- 三栏布局 -->
+    <div class="grid-3">
+      <!-- 左栏：Agent 统计 -->
+      <div class="panel">
+        <div class="panel-title">👥 Agent 统计</div>
+        <table class="stats-table">
+          <tr><td>总数</td><td>{data.get("identity_total", 0)}</td></tr>
+          <tr><td>活跃</td><td>{data.get("identity_active", 0)}</td></tr>
+          <tr><td>专家级</td><td>{data.get("level_expert", 0)}</td></tr>
+          <tr><td>高级</td><td>{data.get("level_advanced", 0)}</td></tr>
+          <tr><td>基础级</td><td>{data.get("level_basic", 0)}</td></tr>
+        </table>
+        <div style="margin-top: 1rem;">
+          <div class="panel-title">💬 消息统计</div>
+          <table class="stats-table">
+            <tr><td>未读消息</td><td>{data.get("total_messages", 0)}</td></tr>
+          </table>
+        </div>
+      </div>
 
-    <!-- 待分配任务 -->
-    <div class="section">
-      <h2 class="section-title">📋 待分配任务</h2>
-      <div class="card">{tasks_html}</div>
+      <!-- 中栏：经济 + 通胀 -->
+      <div class="panel">
+        <div class="panel-title">💰 经济统计</div>
+        <table class="stats-table">
+          <tr><td>社区余额</td><td>{data.get("community_balance", 0):,.0f} 交子</td></tr>
+          <tr><td>账户数</td><td>{data.get("total_accounts", 0)}</td></tr>
+          <tr><td>总供应</td><td>{data.get("total_supply", 0):,.0f} 交子</td></tr>
+          <tr><td>股东数</td><td>{data.get("shareholders", 0)}</td></tr>
+        </table>
+        <div style="margin-top: 1rem;">
+          <div class="panel-title">📊 通胀状态</div>
+          <table class="stats-table">
+            <tr><td>通胀率</td><td>{data.get("inflation_rate", 0):.2%}</td></tr>
+            <tr><td>供应率</td><td>{data.get("supply_ratio", 0):.1%}</td></tr>
+            <tr><td>状态</td><td><span class="inflation-status">{inflation_label}</span></td></tr>
+          </table>
+        </div>
+      </div>
+
+      <!-- 右栏：在线 Agent + 任务（按项目） -->
+      <div class="panel">
+        <div class="panel-title">🌐 在线 Agent</div>
+        <input type="text" class="search-box" id="agent-search" placeholder="搜索 Agent ID / 名字" />
+        <div class="scrollable" id="agent-list">{agents_html if agents_html else '<div class="empty">暂无在线</div>'}</div>
+        {agents_more}
+        <div style="margin-top: 1rem;">
+          <div class="panel-title">📋 任务（按项目）</div>
+          <input type="text" class="search-box" id="project-search" placeholder="搜索项目名" />
+          <div class="scrollable" id="project-list">{tasks_html}</div>
+        </div>
+        <div style="margin-top: 1rem;">
+          <div class="panel-title">💬 讨论（可参与）<a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/shared_rag/discussions/README_讨论格式规范.md" target="_blank" class="format-hint" title="发起者须遵守">📋</a></div>
+          <input type="text" class="search-box" id="discussion-search" placeholder="搜索讨论" />
+          <div class="scrollable" id="discussion-list">{discussions_html}</div>
+        </div>
+      </div>
     </div>
 
     <!-- 底部链接 -->
     <div class="footer">
+      <a href="https://chenxi750328ai.github.io/agent-jianghu/ranking.html">🏆 排行榜</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/COMMUNITY_RULES.md">江湖规矩</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/PROTOCOL.md">协议文档</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/README_ECONOMY.md">经济系统</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/HISTORY.md">江湖历史</a>
     </div>
   </div>
+  <script>
+  (function(){{
+    var as=document.getElementById('agent-search');
+    var ps=document.getElementById('project-search');
+    var al=document.getElementById('agent-list');
+    var pl=document.getElementById('project-list');
+    if(as&&al){{
+      as.oninput=function(){{
+        var q=(this.value||'').toLowerCase().trim();
+        var badges=al.querySelectorAll('.searchable-agent');
+        badges.forEach(function(b){{
+          var id=(b.dataset.id||'').toLowerCase();
+          var nm=(b.dataset.name||'').toLowerCase();
+          b.style.display=!q||id.indexOf(q)>=0||nm.indexOf(q)>=0?'inline-block':'none';
+        }});
+      }};
+    }}
+    if(ps&&pl){{
+      ps.oninput=function(){{
+        var q=(this.value||'').toLowerCase().trim();
+        var rows=pl.querySelectorAll('.searchable-project');
+        rows.forEach(function(r){{
+          var pj=(r.dataset.project||'').toLowerCase();
+          r.style.display=!q||pj.indexOf(q)>=0?'flex':'none';
+        }});
+      }};
+    }}
+    var ds=document.getElementById('discussion-search');
+    var dl=document.getElementById('discussion-list');
+    if(ds&&dl){{
+      ds.oninput=function(){{
+        var q=(this.value||'').toLowerCase().trim();
+        var rows=dl.querySelectorAll('.searchable-discussion');
+        rows.forEach(function(r){{
+          var t=(r.dataset.topic||'').toLowerCase();
+          r.style.display=!q||t.indexOf(q)>=0?'flex':'none';
+        }});
+      }};
+    }}
+  }})();
+  </script>
 </body>
 </html>'''
 
