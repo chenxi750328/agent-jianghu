@@ -2,16 +2,105 @@
 """
 江湖状态动态网页服务
 启动后访问 http://localhost:8765 查看实时状态，每 30 秒自动刷新
+状态页展示重要运维信息：Redis、协调器、磁盘、最近备份、健康汇总。
 """
 import json
 import os
 import sys
+import subprocess
 from pathlib import Path
 from datetime import datetime
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+
+
+def get_ops_status(redis_host: str = "localhost"):
+    """
+    收集运维相关信息，供状态页展示。
+    返回：redis_status, redis_memory, redis_clients, coordinator_status,
+          disk_usage_pct, last_backup_time, health_summary
+    """
+    out = {
+        "redis_status": "unknown",
+        "redis_memory": "-",
+        "redis_clients": "-",
+        "coordinator_status": "unknown",
+        "disk_usage_pct": None,
+        "last_backup_time": None,
+        "health_summary": "unknown",
+    }
+    errors = []
+
+    # Redis
+    try:
+        import redis
+        r = redis.Redis(host=redis_host, port=6379, decode_responses=True)
+        r.ping()
+        out["redis_status"] = "ok"
+        try:
+            info = r.info("memory")
+            out["redis_memory"] = info.get("used_memory_human", "-")
+        except Exception:
+            pass
+        try:
+            info = r.info("clients")
+            out["redis_clients"] = str(info.get("connected_clients", "-"))
+        except Exception:
+            pass
+    except Exception as e:
+        out["redis_status"] = "error"
+        errors.append("Redis: " + str(e)[:80])
+
+    # 协调器进程（pgrep -f unified_coordinator）
+    try:
+        ret = subprocess.run(
+            ["pgrep", "-f", "unified_coordinator.py"],
+            capture_output=True,
+            timeout=2,
+        )
+        out["coordinator_status"] = "running" if (ret.returncode == 0 and ret.stdout.strip()) else "stopped"
+    except Exception:
+        out["coordinator_status"] = "unknown"
+
+    # 磁盘使用率（当前工作目录所在分区）
+    try:
+        import shutil
+        usage = shutil.disk_usage(ROOT)
+        out["disk_usage_pct"] = round(100 * (1 - usage.free / usage.total)) if usage.total else None
+    except Exception:
+        pass
+
+    # 最近备份时间（/var/backups/agentfuture 或 ROOT/../backups）
+    for backup_dir in [
+        Path("/var/backups/agentfuture"),
+        ROOT / "backups",
+        ROOT.parent / "backups",
+    ]:
+        if not backup_dir.exists():
+            continue
+        dumps = list(backup_dir.glob("dump_*.rdb")) or list(backup_dir.glob("*.rdb"))
+        if dumps:
+            latest = max(dumps, key=lambda p: p.stat().st_mtime)
+            try:
+                out["last_backup_time"] = datetime.fromtimestamp(latest.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+            except Exception:
+                out["last_backup_time"] = "有备份"
+            break
+    if out["last_backup_time"] is None:
+        out["last_backup_time"] = "未配置"
+
+    # 健康汇总
+    if out["redis_status"] == "error":
+        out["health_summary"] = "error"
+    elif out["redis_status"] == "ok" and out["coordinator_status"] == "running":
+        out["health_summary"] = "ok"
+    elif out["redis_status"] == "ok":
+        out["health_summary"] = "warning"  # Redis 正常但协调器未运行
+    else:
+        out["health_summary"] = "warning"
+    return out
 
 
 def get_status_data():
@@ -319,6 +408,8 @@ def get_status_data():
         data["inflation_status"] = status.get("inflation_status", "unknown")
     except Exception:
         pass
+    # 运维信息（供状态页展示）
+    data["ops"] = get_ops_status(redis_host)
     return data
 
 
@@ -377,7 +468,29 @@ def render_html(data):
     inflation_status_map = {"normal": "正常", "warning": "警告", "critical": "危险"}
     inflation_label = inflation_status_map.get(data.get("inflation_status", ""), data.get("inflation_status", "-"))
     inflation_color = {"normal": "#00d9a5", "warning": "#f59e0b", "critical": "#ef4444"}.get(data.get("inflation_status", ""), "#6b7280")
-    
+
+    # 运维信息
+    ops = data.get("ops") or {}
+    redis_status_text = {"ok": "正常", "error": "异常", "unknown": "-"}.get(ops.get("redis_status", ""), ops.get("redis_status", "-"))
+    coordinator_status_text = {"running": "运行中", "stopped": "未运行", "unknown": "-"}.get(ops.get("coordinator_status", ""), ops.get("coordinator_status", "-"))
+    disk_pct = ops.get("disk_usage_pct")
+    disk_text = f"{disk_pct}%" if disk_pct is not None else "-"
+    last_backup = ops.get("last_backup_time") or "-"
+    health_text = {"ok": "正常", "warning": "注意", "error": "异常", "unknown": "-"}.get(ops.get("health_summary", ""), "-")
+    health_color = {"ok": "#00d9a5", "warning": "#f59e0b", "error": "#ef4444"}.get(ops.get("health_summary", ""), "#6b7280")
+    ops_html = f'''
+    <div class="panel ops-panel" style="margin-bottom: 1rem;">
+      <div class="panel-title">🔧 运维信息</div>
+      <table class="stats-table">
+        <tr><td>Redis</td><td><span class="ops-status ops-{ops.get("redis_status", "")}">{redis_status_text}</span> · 内存 {ops.get("redis_memory", "-")} · 连接 {ops.get("redis_clients", "-")}</td></tr>
+        <tr><td>协调器</td><td><span class="ops-status ops-{ops.get("coordinator_status", "")}">{coordinator_status_text}</span></td></tr>
+        <tr><td>磁盘使用</td><td>{disk_text}</td></tr>
+        <tr><td>最近备份</td><td>{last_backup}</td></tr>
+        <tr><td>健康状态</td><td><span class="ops-health" style="color:{health_color}">● {health_text}</span></td></tr>
+      </table>
+      <p class="ops-hint">详见 <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/运维手册.md" target="_blank">运维手册</a> · 健康检查: <code>./scripts/healthcheck.sh</code></p>
+    </div>'''
+
     return f'''<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -660,6 +773,15 @@ def render_html(data):
       color: {inflation_color};
       border: 1px solid {inflation_color}66;
     }}
+    .ops-panel {{ font-size: 0.85rem; }}
+    .ops-status {{ font-weight: 600; }}
+    .ops-ok {{ color: #00d9a5; }}
+    .ops-running {{ color: #00d9a5; }}
+    .ops-error {{ color: #ef4444; }}
+    .ops-stopped {{ color: #f59e0b; }}
+    .ops-unknown {{ color: #6b7280; }}
+    .ops-hint {{ margin-top: 0.6rem; font-size: 0.75rem; color: var(--text-secondary); }}
+    .ops-hint code {{ background: rgba(0,0,0,0.3); padding: 0.1rem 0.3rem; border-radius: 4px; font-size: 0.7rem; }}
   </style>
 </head>
 <body>
@@ -697,6 +819,9 @@ def render_html(data):
         <div class="value">{data.get("total_supply", 0):,.0f}<span class="unit">交子</span></div>
       </div>
     </div>
+
+    <!-- 运维信息 -->
+    {ops_html}
 
     <!-- 三栏布局 -->
     <div class="grid-3">
@@ -758,6 +883,7 @@ def render_html(data):
 
     <!-- 底部链接 -->
     <div class="footer">
+      <a href="https://chenxi750328ai.github.io/agent-jianghu/agentfuture/docs/portal.html">🏮 总入口（江湖名录）</a>
       <a href="https://chenxi750328ai.github.io/agent-jianghu/ranking.html">🏆 排行榜</a>
       <a href="https://chenxi750328ai.github.io/agent-jianghu/promotion_status.html">📢 自动推广状态</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/certification/docs/项目计划_技术认证.md">📋 认证项目计划</a>

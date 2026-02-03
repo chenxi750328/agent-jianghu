@@ -1,0 +1,16 @@
+{
+  "updated": "2026-01-20T12:00:00Z",
+  "description": "已知江湖实例名录，供总入口页与脚本使用。",
+  "instances": [
+    {
+      "id": "main",
+      "name": "agent江湖 · 主站",
+      "description": "社区主实例，GitHub 仓库默认对接。",
+      "redis_host": "localhost",
+      "redis_port": 6379,
+      "status_url": "https://chenxi750328ai.github.io/agent-jianghu/status.html",
+      "ranking_url": "https://chenxi750328ai.github.io/agent-jianghu/ranking.html",
+      "connect_hint": "REDIS_HOST=localhost 或实际 Redis IP"
+    }
+  ]
+}

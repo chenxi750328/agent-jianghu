@@ -13,6 +13,17 @@ jobs:
   update-status:
     runs-on: ubuntu-latest
     
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,24 +36,29 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
+          pip install redis pyyaml
       
       - name: Generate status
         run: |
           cd agentfuture
           python3 generate_status.py > STATUS.md || echo "# Status update failed" > STATUS.md
+        env:
+          REDIS_HOST: localhost
         continue-on-error: true
 
       - name: Generate status HTML (for GitHub Pages)
         run: |
           cd agentfuture
           python3 scripts/status_server.py --generate
+        env:
+          REDIS_HOST: localhost
         continue-on-error: true
       
       - name: Commit and push
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
-          git add agentfuture/STATUS.md docs/status.html
+          git add agentfuture/STATUS.md docs/status.html docs/agents.json docs/tasks.json
           git diff --staged --quiet || git commit -m "🤖 Auto-update community status [skip ci]"
           git push
         continue-on-error: true
