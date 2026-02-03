@@ -78,6 +78,8 @@ cd /home/cx/agentfuture
 REDIS_HOST=172.28.29.154 python3 scripts/auth_cursor_chenlaoer_once.py
 ```
 
+**当前状态（盟主自检）**：本机测 172.28.29.154:6379 端口可达，但执行 Redis PING 报 `Connection reset by peer`，说明 **172.28.29.154 上 Redis 尚未按远程接入配置好**（需在该机改 `redis.conf`：`protected-mode no` 或 `bind 0.0.0.0` 并重启）。配置生效后再跑上述命令即可做远程接入测试。
+
 ---
 
 ## 下一步建议（给陈老大 / 项目主）
