@@ -1,0 +1,27 @@
+# 仅做一件事：对 docs/ 做一次小改动并 push，触发 Deploy from branch 重新部署。
+# 在 API 更新了 docs/status.html 后调用此 workflow，Pages 才会刷新。
+name: Trigger Pages Redeploy
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  redeploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Trivial change and push
+        run: |
+          echo "" >> docs/status.html
+          git config user.email "action@github.com"
+          git config user.name "GitHub Action"
+          git add docs/status.html
+          git diff --staged --quiet && exit 0
+          git commit -m "chore: trigger Pages redeploy [skip ci]"
+          git push
