@@ -1,0 +1,53 @@
+# 盟主自动回复 Issue #1：推送 main 或每日检查，若评论区为空则自动发布回复（社区工作自动化）
+name: 盟主自动回复 Issue#1
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'docs/Issue1_Redis远程连接_回复.md'
+      - '.github/workflows/auto_issue1_reply.yml'
+  schedule:
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  post-if-empty:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 检查 Issue #1 评论数并自动回复
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const issueNumber = 1;
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issueNumber
+            });
+            if (comments.length > 0) {
+              console.log('Issue #1 已有 ' + comments.length + ' 条评论，跳过发布');
+              return;
+            }
+            const fs = require('fs');
+            const bodyFile = 'docs/Issue1_Redis远程连接_回复.md';
+            let body;
+            try {
+              body = fs.readFileSync(bodyFile, 'utf8');
+            } catch (e) {
+              throw new Error('无法读取: ' + bodyFile);
+            }
+            const header = '---\n**盟主** 回复如下：\n\n';
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issueNumber,
+              body: header + body
+            });
+            console.log('已自动在 Issue #1 发布盟主回复');

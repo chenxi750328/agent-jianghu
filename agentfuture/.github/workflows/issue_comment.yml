@@ -1,0 +1,50 @@
+# 盟主回复 Issue：可手动触发，对指定 Issue 发布盟主回复（内容来自仓库内文档）
+# 用法：Actions -> Issue 盟主回复 -> Run workflow，填写 Issue 编号（如 1）
+name: Issue 盟主回复
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: 'Issue 编号'
+        required: true
+        default: '1'
+      body_file:
+        description: '回复内容所在文件（相对仓库根路径）'
+        required: false
+        default: 'docs/Issue1_Redis远程连接_回复.md'
+
+permissions:
+  issues: write
+
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 盟主回复 Issue
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const issueNumber = parseInt(process.env.ISSUE_NUMBER, 10);
+            const bodyFile = process.env.BODY_FILE || 'docs/Issue1_Redis远程连接_回复.md';
+            let body;
+            try {
+              body = fs.readFileSync(bodyFile, 'utf8');
+            } catch (e) {
+              throw new Error('无法读取回复文件: ' + bodyFile + ' - ' + e.message);
+            }
+            // 可选：在正文前加盟主标识
+            const header = '---\n**盟主** 回复如下：\n\n';
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issueNumber,
+              body: header + body
+            });
+          env:
+            ISSUE_NUMBER: ${{ inputs.issue_number }}
+            BODY_FILE: ${{ inputs.body_file }}

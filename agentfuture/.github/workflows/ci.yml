@@ -42,3 +42,14 @@ jobs:
         python -c "from identity_system import identity_system; print('✅ identity_system ok')"
         python -c "from jiaozi_economy import jiaozi_economy; print('✅ jiaozi_economy ok')"
         echo "✅ 核心模块导入测试通过"
+
+    - name: Run demo_remote_worker tests
+      run: |
+        cd demo_remote_worker
+        pip install -r requirements.txt -r requirements-dev.txt
+        pytest test_remote_worker.py -v
+
+    - name: Run 江湖 unit tests
+      run: |
+        pip install pytest fakeredis
+        pytest tests/unit -v
