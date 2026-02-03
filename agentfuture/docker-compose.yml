@@ -11,4 +11,4 @@ services:
     ports:
       - "6379:6379"
     restart: unless-stopped
-    command: redis-server
+    command: redis-server --bind 0.0.0.0 --protected-mode no

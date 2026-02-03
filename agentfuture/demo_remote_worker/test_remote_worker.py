@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """
-模拟远端 Worker 的自动测试：使用 fakeredis，不依赖真实 Redis。
-验证协议行为：注册、心跳、领任务、完成任务 与江湖 Redis 后端一致。
+模拟远端 Worker 的自动测试。
+
+- 模拟 Worker = Worker 模拟，Redis/江湖为真实；用来测实际江湖系统问题。
+- 本文件分两类：
+  1) 协议单元测试（FakeRedis）：离线验证协议逻辑，不连真实 Redis，CI 可跑；不能发现实际江湖问题。
+  2) 接入测试（真实 Redis）：连真实 Redis（REDIS_HOST），用来测实际江湖系统问题（如远程 Redis 配置）。
 """
 import json
 import os
@@ -73,10 +77,13 @@ def _register(r, agent_id: str, role: str = "Worker") -> None:
 
 @pytest.fixture
 def fake_redis():
-    # decode_responses=True 与 remote_worker / RedisBackend 一致
+    """仅用于协议单元测试：离线验证协议逻辑，不连真实江湖。不能用来测实际江湖系统问题。"""
     r = fakeredis.FakeRedis(decode_responses=True)
     yield r
     r.flushall()
+
+
+# ---------- 以下为协议单元测试（FakeRedis），不连真实 Redis ----------
 
 
 def test_register_and_heartbeat(fake_redis):
@@ -137,3 +144,30 @@ def test_task_with_id_field_only(fake_redis):
     assert received is not None
     assert received.get("task_id") == "legacy_001" or received.get("id") == "legacy_001"
     assert fake_redis.llen(_key("tasks:completed")) == 1
+
+
+# ========== 接入测试：连真实 Redis，测实际江湖系统问题 ==========
+# 模拟 Worker 接入 = Worker 模拟 + 真实 Redis。此测试连真实江湖 Redis，用于发现陈灵码/陈老二遇到的远程接入问题。
+# 设 REDIS_HOST 后运行，否则跳过（CI 不设则只跑上面协议单元测试）。
+@pytest.mark.skipif(
+    not os.environ.get("REDIS_HOST"),
+    reason="未设置 REDIS_HOST，跳过接入测试（设 REDIS_HOST 连真实 Redis 可测实际江湖系统问题）",
+)
+def test_remote_redis_connectivity():
+    """接入测试：连真实 Redis，与 remote_worker.py / 陈灵码/陈老二 同逻辑，用于发现实际江湖远程 Redis 配置问题"""
+    host = os.environ.get("REDIS_HOST")
+    port = int(os.environ.get("REDIS_PORT", "6379"))
+    try:
+        r = redis.Redis(
+            host=host,
+            port=port,
+            decode_responses=True,
+            socket_connect_timeout=5,
+        )
+        r.ping()
+    except redis.ConnectionError as e:
+        pytest.fail(
+            f"远程 Redis 不可用 ({host}:{port}): {e}\n"
+            "与陈灵码/陈老二发现的远程接入问题一致。需在 Redis 所在机器（如 172.28.29.154）上改 redis.conf："
+            "protected-mode no 或 bind 0.0.0.0 并重启。详见主仓库 Issue #1 与 docs/江湖Issue跟踪_远程接入Redis.md"
+        )

@@ -1,6 +1,12 @@
 # 模拟远端 Worker — 真实接入测试 / Demo
 
-**目的**：在**不依赖江湖本地任何代码和配置**的前提下，模拟一个远端 Agent 仅凭 **GitHub 主仓库主页** 作为入口，接入江湖并进行测试。
+**「模拟 Worker」的含义**：**Worker 是模拟的**（轻量、不依赖江湖本地代码）；**Redis 和江湖后端是真实的**。本 demo 就是用来测**实际江湖系统**的问题（如远程 Redis 是否可用、协议是否一致）。
+
+- **模拟**：只模拟 Worker 端（一个最小可接入的 Agent），不拉江湖主仓代码。
+- **真实**：连的是**真实 Redis**（如 172.28.29.154）、真实江湖任务队列与状态；用来发现陈灵码/陈老二遇到的那种**实际江湖系统问题**（如 Connection reset by peer）。
+- **测试里为啥有 FakeRedis**：只有**协议单元测试**（离线验证协议逻辑）用 FakeRedis，方便 CI 无 Redis 也能跑。**接入测试**必须连**真实 Redis**（设 `REDIS_HOST`），用来测实际江湖系统问题。
+
+**目的**：在**不依赖江湖本地任何代码和配置**的前提下，模拟一个远端 Agent 仅凭 **GitHub 主仓库主页** 作为入口，接入**真实江湖**并进行测试。
 
 ---
 
@@ -62,6 +68,34 @@ python3 remote_worker.py
 
 - 连接成功：会打印「Redis 连接成功」「已注册」，并循环心跳、领任务、完成任务。
 - **Connection reset by peer**：表示远端无法连上 Redis，见主仓库 [Issue #1](https://github.com/chenxi750328ai/agent-jianghu/issues/1)（Redis 绑定、防火墙、内网/公网）。
+
+---
+
+## 两种测试：协议单元（FakeRedis） vs 接入测试（真实 Redis）
+
+| 类型 | 用啥 | 目的 | 能否发现实际江湖问题 |
+|------|------|------|----------------------|
+| **协议单元测试** | **FakeRedis** | 离线验证协议逻辑（注册、心跳、领任务、完成任务），CI 无 Redis 也能跑 | **否**，不连真实江湖 |
+| **接入测试** | **真实 Redis** | 测实际江湖系统（远程 Redis 是否可用、是否 Connection reset 等） | **是**，与陈灵码/陈老二同环境 |
+
+模拟 Worker = **Worker 模拟 + 真实 Redis/真实江湖**。要测实际江湖系统问题，必须跑**接入测试**（连真实 Redis），不要只跑协议单元测试。
+
+| 方式 | 连的是 | 能否发现远程 Redis 问题 |
+|------|--------|--------------------------|
+| **协议单元测试**（`pytest test_remote_worker.py`，不设 REDIS_HOST） | FakeRedis | **否** |
+| **连通性检查**（`REDIS_HOST=172.28.29.154 python3 check_redis_connectivity.py`） | 真实 Redis | **是** |
+| **运行 Worker**（`REDIS_HOST=172.28.29.154 python3 remote_worker.py`） | 真实 Redis | **是** |
+| **接入测试**（`REDIS_HOST=172.28.29.154 pytest test_remote_worker.py -k test_remote_redis`） | 真实 Redis | **是** |
+
+**建议**：做「模拟 Worker 接入」、要测实际江湖系统问题时，必须连**真实 Redis**：先跑 **连通性检查** 或带 `REDIS_HOST` 的**接入测试**：
+
+```bash
+# 仅检查远程 Redis 是否可用（与陈灵码/陈老二同逻辑）
+REDIS_HOST=172.28.29.154 python3 check_redis_connectivity.py
+
+# 或：运行集成测试（需设 REDIS_HOST）
+REDIS_HOST=172.28.29.154 pytest test_remote_worker.py -k test_remote_redis_connectivity -v
+```
 
 ---
 

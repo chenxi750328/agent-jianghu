@@ -78,7 +78,24 @@ cd /home/cx/agentfuture
 REDIS_HOST=172.28.29.154 python3 scripts/auth_cursor_chenlaoer_once.py
 ```
 
-**当前状态（盟主自检）**：本机测 172.28.29.154:6379 端口可达，但执行 Redis PING 报 `Connection reset by peer`，说明 **172.28.29.154 上 Redis 尚未按远程接入配置好**（需在该机改 `redis.conf`：`protected-mode no` 或 `bind 0.0.0.0` 并重启）。配置生效后再跑上述命令即可做远程接入测试。
+**项目内 Redis 已改为默认允许远程接入**（盟主已改配置）：
+
+- **`scripts/redis-remote.conf`**：`bind 0.0.0.0`、`protected-mode no`，供本机或 Docker 使用。
+- **`scripts/start_redis.sh`**：Docker 与系统 Redis 启动时均使用上述配置（或等价参数）。
+- **`scripts/start_all.sh`**：直接启动 redis-server 时带 `--bind 0.0.0.0 --protected-mode no`。
+- **`docker-compose.yml`**：Redis 容器命令为 `redis-server --bind 0.0.0.0 --protected-mode no`。
+
+在 **172.28.29.154** 上**用项目脚本重启 Redis** 后，远程接入即可生效：
+
+```bash
+cd /home/cx/agentfuture
+# 若用 Docker：
+docker-compose down && docker-compose up -d
+# 或 scripts/start_redis.sh（会按新配置创建/启动容器）
+# 若用系统 Redis：sudo systemctl restart redis-server 前，需先把系统 redis.conf 改为 bind 0.0.0.0 与 protected-mode no，或临时用：redis-server scripts/redis-remote.conf --daemonize yes
+```
+
+**当前状态（盟主自检）**：本机测 172.28.29.154:6379 端口可达，但 Redis PING 报 `Connection reset by peer`，说明该机 Redis 仍为旧配置。在 172.28.29.154 上按上一步用项目脚本重启 Redis 后，再跑远程接入测试即可。
 
 ---
 
@@ -95,3 +112,4 @@ REDIS_HOST=172.28.29.154 python3 scripts/auth_cursor_chenlaoer_once.py
 - 初版：建立跟踪文档，说明盟主回复内容来源、发布方式（脚本 + Actions）、下一步建议。
 - 盟主自动回复：新增 workflow「盟主自动回复 Issue#1」，推送 main 或每日检查，若 Issue #1 评论数为 0 则自动发布回复（社区工作自动化）。
 - 远程接入可用：补充陈老二建议——172.28.29.154 上 Redis 配置（protected-mode / bind / requirepass）及本机远程接入测试命令 `REDIS_HOST=172.28.29.154 python3 scripts/auth_cursor_chenlaoer_once.py`。
+- 项目 Redis 配置已改：新增 `scripts/redis-remote.conf`，`start_redis.sh` / `start_all.sh` / `docker-compose.yml` 均默认允许远程接入（bind 0.0.0.0, protected-mode no）；在 172.28.29.154 上用项目脚本重启 Redis 后即可生效。

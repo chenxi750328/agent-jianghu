@@ -12,12 +12,13 @@ if command -v docker &> /dev/null; then
         echo "容器已存在，启动中..."
         docker start agentfuture-redis
     else
-        echo "创建新容器..."
+        echo "创建新容器（允许远程接入：bind 0.0.0.0, protected-mode no）..."
         docker run -d \
             -p 6379:6379 \
             --name agentfuture-redis \
             --restart unless-stopped \
-            redis:latest
+            redis:latest \
+            redis-server --bind 0.0.0.0 --protected-mode no
     fi
     
     echo "✅ Redis已启动"
@@ -26,7 +27,14 @@ if command -v docker &> /dev/null; then
     
 elif command -v redis-server &> /dev/null; then
     echo "使用系统Redis..."
-    sudo systemctl start redis-server
+    # 若有项目配置则用项目配置（允许远程接入），否则用系统服务
+    REDIS_CONF="$(dirname "$0")/redis-remote.conf"
+    if [ -f "$REDIS_CONF" ]; then
+        echo "使用项目配置 $REDIS_CONF（允许远程接入）..."
+        redis-server "$REDIS_CONF" --daemonize yes || sudo systemctl start redis-server
+    else
+        sudo systemctl start redis-server
+    fi
     echo "✅ Redis已启动"
     
 else

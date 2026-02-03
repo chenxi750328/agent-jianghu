@@ -1,0 +1,35 @@
+# 每日例行：更新项目状态报告「最后更新」日期，并可选生成 STATUS 页
+# 运行时间：每日 9:00 UTC（北京时间 17:00）
+name: 每日例行 - 项目状态报告
+
+on:
+  schedule:
+    - cron: '0 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-report:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: 更新项目状态报告最后更新日期
+        run: |
+          REPORT="agentfuture/docs/项目状态报告.md"
+          if [ -f "$REPORT" ]; then
+            TODAY=$(date -u +%Y-%m-%d)
+            # 替换「最后更新」后的内容为当日日期（保留见 STATUS 页说明）
+            sed -i "s/> \*\*最后更新\*\*：.*/> **最后更新**：${TODAY}（每日例行更新，见 [STATUS 页面](https:\/\/chenxi750328ai.github.io\/agent-jianghu\/status.html)）/g" "$REPORT" || true
+            grep -q "最后更新" "$REPORT" && echo "已更新 $REPORT 日期为 $TODAY" || echo "未匹配，跳过"
+          fi
+
+      - name: 提交并推送（若有变更）
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add agentfuture/docs/项目状态报告.md 2>/dev/null || true
+          git diff --staged --quiet || (git commit -m "docs: 每日例行更新项目状态报告日期" && git push origin main)

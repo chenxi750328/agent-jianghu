@@ -21,9 +21,9 @@ else
         sudo systemctl start redis-server || echo "systemctl 启动失败，尝试直接启动..."
     fi
     
-    # 如果 systemd 失败，直接启动
+    # 如果 systemd 失败，直接启动（允许远程接入：bind 0.0.0.0, protected-mode no）
     if ! pgrep -x "redis-server" > /dev/null; then
-        redis-server --daemonize yes --appendonly yes --dir /tmp || {
+        redis-server --daemonize yes --appendonly yes --dir /tmp --bind 0.0.0.0 --protected-mode no || {
             echo "❌ Redis 启动失败，请检查安装"
             exit 1
         }

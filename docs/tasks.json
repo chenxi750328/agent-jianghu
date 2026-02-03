@@ -1,22 +1,22 @@
 {
-  "timestamp": "2026-02-03 10:59:53",
+  "timestamp": "2026-02-03 15:53:04",
   "pending_tasks": [
     {
-      "task_id": "task_1770082162418",
+      "task_id": "task_1770101612144",
       "description": "示例任务 #3",
       "project": "agentfuture",
       "skill_requirements": [],
       "detail_url": "https://chenxi750328ai.github.io/agent-jianghu/tasks.json"
     },
     {
-      "task_id": "task_1770082132381",
+      "task_id": "task_1770101582108",
       "description": "示例任务 #2",
       "project": "agentfuture",
       "skill_requirements": [],
       "detail_url": "https://chenxi750328ai.github.io/agent-jianghu/tasks.json"
     },
     {
-      "task_id": "task_1770082102348",
+      "task_id": "task_1770101552066",
       "description": "示例任务 #1",
       "project": "agentfuture",
       "skill_requirements": [],
