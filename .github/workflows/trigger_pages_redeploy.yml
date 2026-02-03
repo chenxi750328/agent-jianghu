@@ -1,27 +1,35 @@
-# 仅做一件事：对 docs/ 做一次小改动并 push，触发 Deploy from branch 重新部署。
-# 在 API 更新了 docs/status.html 后调用此 workflow，Pages 才会刷新。
+# 直接部署 docs/ 到 GitHub Pages，不依赖 Deploy from branch。
+# API 更新 docs/ 后触发本 workflow，立即部署，页面必刷新。
+# 仓库 Settings → Pages → Source 须选「GitHub Actions」。
 name: Trigger Pages Redeploy
 
 on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
 
 jobs:
-  redeploy:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@3
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-      - name: Trivial change and push
-        run: |
-          echo "" >> docs/status.html
-          git config user.email "action@github.com"
-          git config user.name "GitHub Action"
-          git add docs/status.html
-          git diff --staged --quiet && exit 0
-          git commit -m "chore: trigger Pages redeploy [skip ci]"
-          git push
+          path: 'docs'
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@4
