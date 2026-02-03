@@ -1,9 +1,9 @@
-# 直接部署 docs/ 到 GitHub Pages，不依赖 Deploy from branch。
-# API 更新 docs/ 后触发本 workflow，立即部署，页面必刷新。
-# 仓库 Settings → Pages → Source 须选「GitHub Actions」。
-name: Trigger Pages Redeploy
+# 直接部署 docs/ 到 GitHub Pages。Source 选 GitHub Actions 后，每次 push main 或手动 Run 都会部署。
+name: Deploy to GitHub Pages
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
