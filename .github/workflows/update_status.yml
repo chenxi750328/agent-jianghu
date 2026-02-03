@@ -91,3 +91,23 @@ jobs:
             [ $n -ge 30 ] && echo "Abort after 30 retries" && exit 1
           done
           echo "Push succeeded"
+
+      # 全零时仍触发 Pages：用 main 上现有内容做一次无内容变更的 commit+push（2.2 能刷新是因为 CI 有 push；加了「全零不推送」后 CI 不再 push，Pages 就不更新了）
+      - name: 全零时仅触发 Pages 重新部署（不覆盖数据）
+        if: steps.skip_push.outputs.skip == 'true'
+        run: |
+          git config --local user.email "action@github.com"
+          git config --local user.name "GitHub Action"
+          git fetch origin main
+          git reset --hard origin/main
+          echo "" >> docs/status.html
+          git add docs/status.html
+          git commit -m "chore: trigger Pages redeploy [skip ci]"
+          n=0
+          while ! git push origin HEAD:main; do
+            n=$((n+1))
+            echo "Push failed, retry $n in 15s..."
+            sleep 15
+            [ $n -ge 10 ] && echo "Abort after 10 retries" && exit 1
+          done
+          echo "Pages trigger push succeeded"
