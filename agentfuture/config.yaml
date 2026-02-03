@@ -25,9 +25,10 @@ tasks:
   task_timeout: 1800       # 任务超时时间（秒，30分钟）
 
 # 身份认证：不通过测试与密码认证不允许接入
+# 优先级：1 GitHub 安全认证最高（保证身份真实） 2 技能认证流程跑通 3 第三方认证后续
 identity:
   require_auth: true       # 是否强制认证
-  require_github: true     # 接入江湖前须先通过 GitHub 认证，再开放 AI 测试与发证
+  require_github: true     # 【最高优先级】接入前须先通过 GitHub 认证，再开放 AI 测试与发证；生产勿关
   test_max_duration: 6      # 答题总时长上限（秒），从生成测试到评估须在 6 秒内，否则不视为 AI
   challenge_max_duration: 6 # 能力挑战时限（秒），须在 6 秒内完成挑战-应答，否则叫啥 AI
   exempt_agent_ids:        # 豁免认证的 Agent ID（仅查看状态等）

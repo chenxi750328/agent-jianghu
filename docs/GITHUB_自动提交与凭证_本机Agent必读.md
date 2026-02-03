@@ -2,20 +2,20 @@
 
 > **目的**：本机所有 Agent 使用同一套规则：PAT 存 `.env`，提交后自动推送到 GitHub，无需在 git config 里写密码。
 
-**工作目录**: `/home/cx/`  
 **适用**: 本机任意 Agent（Cursor、其他自动化脚本等）
 
 ---
 
-## 1. 凭证存放：只用根目录 `.env`
+## 1. 凭证存放：不提交的 `.env`
 
-- **PAT 必须只放在**：`/home/cx/.env`
+- **推荐位置**：**工作区/仓库根目录**下的 `.env`（与代码同级），或当前用户 home 目录 `$HOME/.env`（即 `~/.env`）。脚本会依次尝试：仓库根 `.env` → `$HOME/.env`。
+- **注意**：若用 root 等其它用户运行脚本，`~` 指向该用户 home（如 `/root`），建议把凭证放在**仓库根 .env**，或设置环境变量 **ENV_FILE** 指定凭证文件路径（如 `export ENV_FILE=/path/to/.env`）。
 - **不要**把 Token 写在代码、`git config`、或提交到仓库。
 - **不要**在聊天、日志、截图中暴露 Token；若已暴露，请到 GitHub 撤销并重新生成。
 
 ### 1.1 `.env` 格式
 
-在 **项目根目录** `/home/cx/` 下创建或编辑 `.env`：
+在 **工作区根目录**（仓库根）或 **当前用户 home 目录** 下创建或编辑 `.env`：
 
 ```bash
 # GitHub 凭证（勿提交，.gitignore 已包含 .env）
@@ -27,28 +27,28 @@ GITHUB_PAT=你的Personal_Access_Token
 
 ### 1.2 模板与忽略
 
-- 复制模板：`cp /home/cx/.env.example /home/cx/.env`，再填入真实值。
-- 根目录 `.gitignore` 已包含 `.env`、`.env.local`、`.env.*.local`，**不要** `git add .env`。
+- 复制模板：`cp .env.example .env`（在仓库根下），再填入真实值。
+- 仓库根 `.gitignore` 已包含 `.env`、`.env.local`、`.env.*.local`，**不要** `git add .env`。
 
 ---
 
 ## 2. 自动提交与推送：本机已配置的方式
 
-本机统一使用以下三种方式之一（或组合），**都从 `~/.env` 读 PAT**，无需在 git 里写密码。
+本机统一使用以下三种方式之一（或组合）。**凭证读取顺序**：脚本会依次尝试「仓库根 `.env`」→ `$HOME/.env`（`~/.env`）；推荐放在**仓库根 .env**，这样任意用户运行都能读到。
 
 ### 2.1 方式一：Git Post-Commit Hook（推荐）
 
 - **位置**：`/home/cx/.git/hooks/post-commit`
-- **行为**：每次执行 `git commit` 后，自动执行 `git push`，推送时从 `~/.env` 读取 `GITHUB_USER`、`GITHUB_PAT` 拼成带凭证的 URL，不修改 `git config` 里保存的 origin。
+- **行为**：每次执行 `git commit` 后，自动执行 `git push`，推送时从上述顺序的 `.env` 读取 `GITHUB_USER`、`GITHUB_PAT` 拼成带凭证的 URL，不修改 `git config` 里保存的 origin。
 - **本机 Agent 可做**：
-  - 确认 hook 存在且可执行：`ls -l /home/cx/.git/hooks/post-commit`，若无则从下面「4. 关键文件清单」恢复。
-  - 确保 `/home/cx/.env` 中有 `GITHUB_USER`、`GITHUB_PAT`。
+  - 确认 hook 存在且可执行：`ls -l .git/hooks/post-commit`（在仓库根下），若无则从下面「4. 关键文件清单」恢复。
+  - 确保仓库根或 `$HOME` 下的 `.env` 中有 `GITHUB_USER`、`GITHUB_PAT`。
   - 正常使用 `git add` + `git commit`，提交后会自动推送。
 
 ### 2.2 方式二：定时自动提交脚本
 
 - **脚本**：`/home/cx/auto_commit_github.py`
-- **行为**：检查是否有未提交更改，若有则 `git add -A`、生成时间戳提交信息、提交并推送到当前分支；推送时从 `~/.env` 读取 PAT。
+- **行为**：检查是否有未提交更改，若有则 `git add -A`、生成时间戳提交信息、提交并推送到当前分支；推送时按「仓库根 .env → $HOME/.env」顺序读取 PAT。
 - **本机 Agent 可做**：
   - 手动执行：`python3 /home/cx/auto_commit_github.py`
   - 或用 crontab 定时执行（例如每 30 分钟）：  
@@ -58,7 +58,7 @@ GITHUB_PAT=你的Personal_Access_Token
 
 - **脚本**：`/home/cx/watch_and_commit.py`
 - **依赖**：`pip install watchdog`
-- **行为**：监控工作目录文件变化，防抖后自动执行提交并推送；推送时从 `~/.env` 读取 PAT。
+- **行为**：监控工作目录文件变化，防抖后自动执行提交并推送；推送时按「仓库根 .env → $HOME/.env」顺序读取 PAT。
 - **本机 Agent 可做**：  
   `python3 /home/cx/watch_and_commit.py`（可配合 nohup 后台运行）。
 
@@ -67,7 +67,7 @@ GITHUB_PAT=你的Personal_Access_Token
 ## 3. 本机 Agent 操作清单（复用同一套操作）
 
 1. **凭证**
-   - 只改 `/home/cx/.env`：`GITHUB_USER`、`GITHUB_PAT`（或 `GITHUB_USERNAME`、`GITHUB_TOKEN`）。
+   - 在仓库根或 `$HOME` 下的 `.env` 中配置：`GITHUB_USER`、`GITHUB_PAT`（或 `GITHUB_USERNAME`、`GITHUB_TOKEN`）。
    - 不把 `.env` 加入版本控制，不把 Token 写进 `git config` 或代码。
 
 2. **远程地址**
@@ -81,32 +81,32 @@ GITHUB_PAT=你的Personal_Access_Token
 
 4. **换 Token**
    - 在 GitHub 撤销旧 Token、生成新 Token。
-   - 只更新 `/home/cx/.env` 中的 `GITHUB_PAT`（或 `GITHUB_TOKEN`），无需改 git 或脚本。
+   - 只更新 `.env` 中的 `GITHUB_PAT`（或 `GITHUB_TOKEN`），无需改 git 或脚本。
 
 ---
 
 ## 4. 关键文件清单（便于本机 Agent 查找与恢复）
 
-| 用途           | 路径 |
+| 用途           | 路径（均相对于工作区根或可执行文件所在目录） |
 |----------------|------|
-| 凭证（勿提交） | `/home/cx/.env` |
-| 凭证模板       | `/home/cx/.env.example` |
-| 忽略规则       | `/home/cx/.gitignore`（含 `.env`） |
-| 提交后自动推送 | `/home/cx/.git/hooks/post-commit` |
-| 定时提交脚本   | `/home/cx/auto_commit_github.py` |
-| 监控提交脚本   | `/home/cx/watch_and_commit.py` |
-| 详细说明       | `/home/cx/AUTO_COMMIT_GUIDE.md` |
-| 仅推送（不提交） | `python3 /home/cx/auto_commit_github.py --push-only` |
-| 创建仓库（若不存在） | `python3 /home/cx/scripts/create_github_repo.py [repo名]` |
+| 凭证（勿提交） | 仓库根 `.env` 或 `$HOME/.env` |
+| 凭证模板       | 仓库根 `.env.example` |
+| 忽略规则       | 仓库根 `.gitignore`（含 `.env`） |
+| 提交后自动推送 | `.git/hooks/post-commit` |
+| 定时提交脚本   | `auto_commit_github.py` |
+| 监控提交脚本   | `watch_and_commit.py` |
+| 详细说明       | `AUTO_COMMIT_GUIDE.md` |
+| 仅推送（不提交） | `python3 auto_commit_github.py --push-only` |
+| 创建仓库（若不存在） | `python3 scripts/create_github_repo.py [repo名]` |
 
 **Agent 自主流程**：提交后 post-commit 自动推送；若推送失败提示 "Repository not found"，可先运行 `create_github_repo.py` 创建仓库再 `--push-only`。
 
 ---
 
-## 5. 与 agentfuture 的衔接
+## 6. 与 agentfuture 的衔接
 
 - agentfuture 子项目内也有 `.env` 与「接入凭证」说明（如 `agentfuture/docs/接入凭证安全说明.md`），用于**江湖接入、GitHub 登录校验**等。
-- **本机 GitHub 推送与自动提交**以本文档为准：PAT 存 **根目录** `/home/cx/.env`，所有自动提交相关脚本和 hook 只读根目录 `.env`，本机其他 Agent 按此规范操作即可。
+- **本机 GitHub 推送与自动提交**以本文档为准：PAT 存 **仓库根 `.env`** 或 **`$HOME/.env`**；脚本会依次尝试这两处，本机其他 Agent 按此规范操作即可。
 
 ---
 

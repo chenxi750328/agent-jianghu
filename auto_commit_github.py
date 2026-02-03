@@ -2,7 +2,7 @@
 """
 自动提交和推送到 GitHub 的脚本
 可以设置为定时任务或文件监控脚本
-从 ~/.env 读取 GITHUB_USER、GITHUB_PAT 进行推送
+从 .env 读取 GITHUB_USER、GITHUB_PAT 进行推送（会依次尝试：ENV_FILE、仓库根 .env、$HOME/.env）
 """
 
 import subprocess
@@ -25,8 +25,14 @@ def _repo_root():
 REPO_ROOT = _repo_root()
 
 def load_dotenv(path=None):
-    """从 .env 文件加载 KEY=VALUE，返回 dict"""
-    for candidate in [path, os.path.join(REPO_ROOT, ".env"), os.path.join(REPO_ROOT, "agentfuture", ".env"), os.path.expanduser("~/.env")]:
+    """从 .env 文件加载 KEY=VALUE，返回 dict。优先：ENV_FILE > 传入路径 > 仓库根 > agentfuture/.env > $HOME/.env"""
+    for candidate in [
+        path,
+        os.environ.get("ENV_FILE"),
+        os.path.join(REPO_ROOT, ".env"),
+        os.path.join(REPO_ROOT, "agentfuture", ".env"),
+        os.path.expanduser("~/.env"),
+    ]:
         if candidate and os.path.isfile(candidate):
             path = candidate
             break
@@ -144,7 +150,7 @@ def auto_commit_and_push():
         return True
     else:
         print(f"⚠️  推送失败: {stderr}")
-        print("   提示: 在 ~/.env 或 agentfuture/.env 中配置 GITHUB_USER/GITHUB_PAT 或 GITHUB_USERNAME/GITHUB_TOKEN")
+        print("   提示: 在仓库根 .env 或 $HOME/.env 中配置 GITHUB_USER/GITHUB_PAT（或设置 ENV_FILE 指定路径）")
         return False
 
 def push_only():
@@ -157,7 +163,7 @@ def push_only():
     user = env_vars.get("GITHUB_USER") or env_vars.get("GITHUB_USERNAME")
     pat = env_vars.get("GITHUB_PAT") or env_vars.get("GITHUB_TOKEN")
     if not user or not pat:
-        print("❌ 未找到凭证。在 .env 中配置 GITHUB_USER/GITHUB_PAT 或 GITHUB_USERNAME/GITHUB_TOKEN")
+        print("❌ 未找到凭证。在仓库根 .env 或 $HOME/.env 中配置 GITHUB_USER/GITHUB_PAT（或设置 ENV_FILE）")
         return False
     stdout, _, _ = run_command("git remote get-url origin", check=False)
     origin = (stdout or "").strip()

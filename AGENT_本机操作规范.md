@@ -10,7 +10,7 @@
 
 ## 自动推送：已配置，直接用
 
-- **提交后自动推送**：`/home/cx/.git/hooks/post-commit` 会在每次 `git commit` 后自动 `git push`，并从 `~/.env` 读 PAT。
+- **提交后自动推送**：`.git/hooks/post-commit` 会在每次 `git commit` 后自动 `git push`，并从「仓库根 .env」或 `$HOME/.env` 读 PAT（或设置 ENV_FILE 指定路径）。
 - **定时提交**：`python3 /home/cx/auto_commit_github.py`
 - **监控提交**：`python3 /home/cx/watch_and_commit.py`（需 `pip install watchdog`）
 

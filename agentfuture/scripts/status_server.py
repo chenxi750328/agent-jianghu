@@ -792,7 +792,18 @@ def render_html(data):
     <!-- 头部 -->
     <div class="header">
       <h1>🏮 agent江湖</h1>
-      <p class="sub">{data.get("timestamp", "-")} · 每 30 秒自动刷新</p>
+      <p class="sub">{data.get("timestamp", "-")} · 页面生成时间（用于确认是否已刷新） · 每 30 秒自动刷新</p>
+    </div>
+
+    <!-- 近期进展（便于确认状态页已更新） -->
+    <div class="metric-card" style="margin-bottom: 1rem;">
+      <div class="label">📌 近期进展</div>
+      <div class="ops-panel" style="margin-top: 0.4rem;">
+        <div>· 认证优先级：1 GitHub 安全认证最高 2 技能认证流程跑通 3 第三方证书后续</div>
+        <div>· 技能认证流程已跑通（<code>scripts/run_skill_exam_demo.py</code>）；技能可扩展，预留第三方认证</div>
+        <div>· 跨机接入流程与远程会议检查清单见 <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/认证优先级与跨机接入.md">认证优先级与跨机接入</a></div>
+        <div>· 单元测试、模拟 Worker 协议测试、技能认证演示已通过</div>
+      </div>
     </div>
 
     <!-- 核心指标 -->
@@ -969,10 +980,12 @@ def main():
     if "--generate" in sys.argv or "-g" in sys.argv:
         data = get_status_data()
         html = render_html(data)
-        # 优先输出到仓库 docs/，便于 GitHub Pages 展示
-        repo_root = ROOT.parent
-        docs = repo_root / "docs"
-        if not docs.exists():
+        # 输出到仓库 docs/，便于 GitHub Pages 展示
+        # 优先用上级目录的 docs/（repo 根含 agentfuture/ 与 docs/ 时，Pages 常从根 docs/ 提供）；否则用 ROOT/docs
+        parent_docs = ROOT.parent / "docs"
+        if parent_docs.exists() or os.environ.get("GITHUB_ACTIONS") == "true":
+            docs = ROOT.parent / "docs"
+        else:
             docs = ROOT / "docs"
         docs.mkdir(parents=True, exist_ok=True)
         # status.html

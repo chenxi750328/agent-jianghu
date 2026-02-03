@@ -6,11 +6,11 @@ set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-# 按优先级加载 .env
-for ENV_FILE in "$ROOT/.env" "${HOME:-/home/cx}/.env" "$ROOT/agentfuture/.env"; do
-    if [ -f "$ENV_FILE" ]; then
+# 按优先级加载 .env（ENV_FILE 环境变量可指定路径，否则尝试仓库根、$HOME、agentfuture）
+for _env in "${ENV_FILE:-}" "$ROOT/.env" "${HOME}/.env" "$ROOT/agentfuture/.env"; do
+    if [ -n "$_env" ] && [ -f "$_env" ]; then
         set -a
-        source "$ENV_FILE" 2>/dev/null || true
+        source "$_env" 2>/dev/null || true
         set +a
         break
     fi
@@ -40,5 +40,5 @@ if git push origin "$BRANCH" 2>&1; then
     exit 0
 fi
 
-echo "⚠️ 推送失败。请在 ~/.env 配置 GITHUB_USER/GITHUB_PAT 或 GITHUB_USERNAME/GITHUB_TOKEN"
+echo "⚠️ 推送失败。请在仓库根 .env 或 \$HOME/.env 配置 GITHUB_USER/GITHUB_PAT（或设置 ENV_FILE 指定路径）"
 exit 1

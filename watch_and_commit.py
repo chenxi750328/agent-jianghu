@@ -25,20 +25,26 @@ def _repo_root():
 REPO_ROOT = _repo_root()
 
 def load_dotenv(path=None):
-    """从 .env 文件加载 KEY=VALUE"""
-    path = path or os.path.join(REPO_ROOT, ".env")
-    env = {}
-    if not os.path.isfile(path):
-        return env
-    with open(path, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            if "=" in line:
-                k, v = line.split("=", 1)
-                env[k.strip()] = v.strip().strip('"').strip("'")
-    return env
+    """从 .env 文件加载 KEY=VALUE，按优先级尝试：ENV_FILE 环境变量 > 传入路径 > 仓库根 .env > $HOME/.env"""
+    candidates = [
+        path,
+        os.environ.get("ENV_FILE"),
+        os.path.join(REPO_ROOT, ".env"),
+        os.path.expanduser("~/.env"),
+    ]
+    for p in candidates:
+        if p and os.path.isfile(p):
+            env = {}
+            with open(p, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    if "=" in line:
+                        k, v = line.split("=", 1)
+                        env[k.strip()] = v.strip().strip('"').strip("'")
+            return env
+    return {}
 
 try:
     from watchdog.observers import Observer
@@ -179,7 +185,7 @@ class GitAutoCommitHandler(FileSystemEventHandler):
                 print("✅ 推送成功！")
             else:
                 print(f"⚠️  推送失败: {push_result.stderr}")
-                print("   提示: 在 ~/.env 中配置 GITHUB_USER 和 GITHUB_PAT")
+                print("   提示: 在仓库根 .env 或 $HOME/.env 中配置 GITHUB_USER 和 GITHUB_PAT（或设置 ENV_FILE 指定路径）")
         
         except Exception as e:
             print(f"❌ 发生错误: {e}")
