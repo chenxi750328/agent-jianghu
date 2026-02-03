@@ -1,5 +1,6 @@
 name: Update Community Status
 
+# 若 STATUS 页未刷新：检查 (1) 本 workflow 是否运行成功 (2) Push 步骤是否成功 (3) Settings → Pages 是否为 main 分支 /docs。CI 内 Redis 为空，页面数据为 0；真实数据需在能访问生产 Redis 的机器上运行 scripts/status_server.py --generate 并推送。
 on:
   schedule:
     # 每5分钟更新一次
@@ -12,6 +13,8 @@ on:
 jobs:
   update-status:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write  # 允许 push 更新 status.html / agents.json / tasks.json
     
     services:
       redis:
@@ -54,13 +57,32 @@ jobs:
           REDIS_HOST: localhost
         continue-on-error: true
       
+      - name: List generated files
+        run: |
+          ls -la docs/status.html docs/agents.json docs/tasks.json 2>/dev/null || true
+          head -c 500 docs/status.html | tail -c 200 || true
+      
+      # CI 内 Redis 为空时生成全 0；不覆盖线上已有真实数据
+      - name: 全零数据时不推送（避免覆盖真实 STATUS）
+        id: skip_push
+        run: |
+          ZEROS=$(grep -c 'class="value">0</div>' docs/status.html 2>/dev/null || echo 0)
+          HAS_NONZERO=$(grep -oE 'class="value">[1-9][0-9,]*</div>' docs/status.html 2>/dev/null | wc -l)
+          if [ "$ZEROS" -ge 3 ] && [ "$HAS_NONZERO" -eq 0 ]; then
+            echo "skip=true" >> $GITHUB_OUTPUT
+            echo "⏭️ 本次为全 0 数据（CI 无生产 Redis），不推送"
+          else
+            echo "skip=false" >> $GITHUB_OUTPUT
+            echo "✅ 有非零数据，将推送"
+          fi
+      
       - name: Commit and push (retry until success)
+        if: steps.skip_push.outputs.skip != 'true'
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
           git add agentfuture/STATUS.md docs/status.html docs/agents.json docs/tasks.json
-          git diff --staged --quiet && echo "No changes to commit" && exit 0
-          git commit -m "🤖 Auto-update community status [skip ci]" || exit 0
+          git diff --staged --quiet || git commit -m "🤖 Auto-update community status [skip ci]"
           n=0
           while ! git push; do
             n=$((n+1))
