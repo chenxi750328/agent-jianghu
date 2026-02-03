@@ -54,11 +54,18 @@ jobs:
           REDIS_HOST: localhost
         continue-on-error: true
       
-      - name: Commit and push
+      - name: Commit and push (retry until success)
         run: |
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
           git add agentfuture/STATUS.md docs/status.html docs/agents.json docs/tasks.json
-          git diff --staged --quiet || git commit -m "🤖 Auto-update community status [skip ci]"
-          git push
-        continue-on-error: true
+          git diff --staged --quiet && echo "No changes to commit" && exit 0
+          git commit -m "🤖 Auto-update community status [skip ci]" || exit 0
+          n=0
+          while ! git push; do
+            n=$((n+1))
+            echo "Push failed, retry $n in 15s..."
+            sleep 15
+            [ $n -ge 30 ] && echo "Abort after 30 retries" && exit 1
+          done
+          echo "Push succeeded"
