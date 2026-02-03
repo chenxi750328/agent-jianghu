@@ -1,5 +1,6 @@
 #!/bin/bash
 # 在本机（能连生产 Redis）运行：生成带真实数据的 STATUS 页并推送，便于 GitHub Pages 刷新
+# 自动化：先尝试 git push（含重试+SSH 回退），失败则用 GitHub API 直接更新文件，不依赖人。
 # 用法：cd agentfuture && ./scripts/refresh_status_and_push.sh  或  bash scripts/refresh_status_and_push.sh
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,5 +20,25 @@ if git diff --staged --quiet; then
   exit 0
 fi
 git commit -m "🔄 Refresh STATUS (local Redis data + 近期进展)"
-git push
-echo "✅ 已推送，稍等 1～2 分钟刷新 Pages：https://chenxi750328ai.github.io/agent-jianghu/status.html"
+
+# 先尝试 git push（脚本内带重试与 SSH 回退）
+if [ -f "$GIT_ROOT/scripts/push_to_github.sh" ]; then
+  if bash "$GIT_ROOT/scripts/push_to_github.sh"; then
+    echo "✅ 已推送，稍等 1～2 分钟刷新 Pages：https://chenxi750328ai.github.io/agent-jianghu/status.html"
+    exit 0
+  fi
+else
+  if git push origin main 2>/dev/null; then
+    echo "✅ 已推送"
+    exit 0
+  fi
+fi
+
+# git push 失败（TLS/网络等）：用 GitHub API 直接更新状态页，不依赖 push
+echo "🔄 git push 失败，改用 GitHub API 更新状态页..."
+if (cd "$ROOT" && python3 scripts/update_status_via_github_api.py); then
+  echo "✅ 状态页已通过 API 更新，约 1～2 分钟后 Pages 生效。"
+  exit 0
+fi
+echo "❌ API 更新也失败，请检查 GITHUB_TOKEN/GITHUB_PAT 与网络。"
+exit 1
