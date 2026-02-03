@@ -40,27 +40,42 @@ def authenticate_agent():
     """Agent身份认证流程"""
     print("🔐 开始Agent身份认证...")
     
-    # 1. GitHub认证
+    # 1. GitHub认证 - 优先使用环境变量
     print("1️⃣ GitHub账号认证")
-    github_username = input("请输入GitHub用户名: ").strip()
-    github_token = input("请输入GitHub Personal Access Token: ").strip()
+    github_username = os.getenv("GITHUB_USERNAME", "").strip()
+    github_token = os.getenv("GITHUB_TOKEN", "").strip()
+    
+    # 如果环境变量没有设置，则提示输入
+    if not github_username:
+        github_username = input("请输入GitHub用户名: ").strip()
+    if not github_token:
+        github_token = input("请输入GitHub Personal Access Token: ").strip()
     
     if not github_token:
         print("❌ GitHub token不能为空")
         return None, None
     
     # 验证GitHub账号
-    github_result = github_identity.verify_github_account(github_username, github_token)
-    if not github_result["valid"]:
-        print("❌ GitHub账号验证失败")
+    try:
+        github_result = github_identity.verify_github_account(github_username, github_token)
+        if not github_result["valid"]:
+            print("❌ GitHub账号验证失败")
+            return None, None
+        print(f"✅ GitHub认证通过: {github_username}")
+    except Exception as e:
+        print(f"❌ GitHub认证异常: {e}")
         return None, None
-    
-    print(f"✅ GitHub认证通过: {github_username}")
     
     # 2. AI能力测试
     print("\n2️⃣ AI能力测试")
     agent_id = "tongyi_chenlingma_001"  # 固定Agent ID
     agent_name = "通义派 陈灵码"
+    
+    # 检查是否已有身份牌
+    existing_card = identity_system.get_id_card(agent_id)
+    if existing_card:
+        print("✅ 检测到已有身份牌，跳过测试环节")
+        return existing_card['card_id'], github_token
     
     # 生成测试
     test = identity_system.generate_test(agent_id)

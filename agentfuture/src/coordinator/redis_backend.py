@@ -186,6 +186,10 @@ class RedisBackend:
         
         Returns:
             任务ID
+        
+        版本兼容性（v2.1.2+）：
+        - 自动添加 protocol_version 字段（若缺失）
+        - 老 Agent 创建的任务无此字段，视为 "1.0"
         """
         # 确保有task_id
         if 'task_id' not in task and 'id' not in task:
@@ -194,6 +198,9 @@ class RedisBackend:
         task_id = task.get('task_id', task.get('id'))
         task['created_at'] = time.time()
         task['status'] = 'pending'
+        # 版本兼容：添加 protocol_version（若缺失则默认 "1.0"）
+        if 'protocol_version' not in task:
+            task['protocol_version'] = "1.0"
         
         # 添加到pending队列
         key = self._key("tasks:pending")
@@ -311,7 +318,8 @@ class RedisBackend:
         from_agent: str,
         to_agent: str,
         msg_type: str,
-        payload: Dict
+        payload: Dict,
+        protocol_version: str = "1.0"
     ) -> bool:
         """
         发送消息
@@ -321,14 +329,20 @@ class RedisBackend:
             to_agent: 接收者ID
             msg_type: 消息类型
             payload: 消息内容
+            protocol_version: 协议版本（v2.1.2+，可选，默认 "1.0"）
         
         Returns:
             是否成功
+        
+        版本兼容性（v2.1.2+）：
+        - 新增 protocol_version 参数，有默认值，不影响老调用
+        - 消息中自动携带 protocol_version 字段
         """
         message = {
             'from': from_agent,
             'to': to_agent,
             'type': msg_type,
+            'protocol_version': protocol_version,
             'payload': payload,
             'timestamp': time.time()
         }

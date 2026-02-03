@@ -2,13 +2,29 @@
 """
 后端接口定义 - 统一的多机通信接口
 支持本地文件和Redis两种后端
+
+版本兼容性设计（v2.1.2+）：
+- 接口方法签名保持稳定，新增参数用 **kwargs 或可选参数
+- 消息/任务格式中 protocol_version 字段可选，缺失默认 "1.0"
+- 未知字段忽略、缺失字段用默认值
+- 实现类应遵循 PROTOCOL.md 中的「版本兼容规则」
 """
 from abc import ABC, abstractmethod
 from typing import Dict, List, Optional, Any
 
+# 协议版本常量
+PROTOCOL_VERSION = "2.1.2"
+MIN_COMPATIBLE_VERSION = "1.0"
+
 
 class BackendInterface(ABC):
-    """后端接口 - 所有后端必须实现"""
+    """
+    后端接口 - 所有后端必须实现
+    
+    版本兼容性：
+    - 新增方法应提供默认实现或标记为可选
+    - 方法签名变更需向后兼容（新增参数需有默认值）
+    """
     
     @abstractmethod
     def register_agent(self, agent_id: str, role: str) -> bool:

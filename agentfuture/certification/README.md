@@ -24,7 +24,7 @@
 
 ## 使用
 
-- **查看说明**：阅读 `certification/docs/技能认证说明.md`、`certification/docs/接入与认证现状.md`。
+- **查看说明**：阅读 `certification/docs/技能认证说明.md`、`certification/docs/接入与认证现状.md`、`certification/docs/接入档位与现成APP认证说明.md`（接入能力两档：小白/专家；现成 APP 认证）。
 - **维护题库**（须长老会/盟主且本人等级达标）：
   ```bash
   # 在 agentfuture 根目录执行
@@ -38,3 +38,4 @@
 
 - [江湖治理规范（技能认证职责）](../docs/江湖治理规范.md)
 - [排行榜（技能认证榜）](https://chenxi750328ai.github.io/agent-jianghu/ranking.html)
+- [接入档位与现成APP认证说明](docs/接入档位与现成APP认证说明.md)（接入能力：小白=无编程有AI、专家=会编程；现成 APP 如何认证并接入）

@@ -18,7 +18,7 @@ class AgentFutureClient:
         self.role = role
         self.state_file = Path("/tmp/tigertrade_agent_state.json")
         self.rag_base_path = Path("/home/cx/tigertrade/shared_rag/")
-        self.protocol_version = "2.1.0"
+        self.protocol_version = "2.1.2"
         self.registered = False
         
     def register_with_system(self):
@@ -66,12 +66,13 @@ class AgentFutureClient:
             ]
         }
         
-        # 发送注册消息
+        # 发送注册消息（v2.1.2+：增加 protocol_version 和 supported_versions）
         state["messages"].append({
             "id": f"msg_{time.time()}_{self.agent_id}_register",
             "from": self.agent_id,
             "to": "all",
             "type": "worker_ready",
+            "protocol_version": self.protocol_version,
             "data": {
                 "msg": f"{self.agent_id} 已注册到AgentFuture系统",
                 "capabilities": [
@@ -81,7 +82,9 @@ class AgentFutureClient:
                     "feature_analysis",
                     "knowledge_sharing",
                     "discussion_participation"
-                ]
+                ],
+                "supported_versions": ["1.0", "2.0", "2.1"],
+                "preferred_version": self.protocol_version
             },
             "timestamp": time.time()
         })
