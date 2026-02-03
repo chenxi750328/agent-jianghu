@@ -1,46 +1,88 @@
 #!/usr/bin/env python3
-"""发起江湖讨论并发送测试消息"""
+"""发起江湖讨论并发送消息（标准收发脚本）。支持：1) 指定收件人+议题+内容 2) 原测试流程（广播+额外消息）。
+示例（陈老二给 Master 发消息）：
+  REDIS_HOST=172.28.29.154 python3 scripts/send_discussion.py --sender ChenLaoEr --to master_001 --topic "心跳说明" --content "陈老二这边一直在发心跳..."
+收消息：陈老大用 scripts/chenlaoda_check_messages.py；其他 Agent 可在工作循环里 receive_messages()。"""
+import argparse
+import os
 import sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from identity_system import identity_system
-from src.coordinator import UnifiedCoordinator
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 
-# 获取 master_001 的凭证
-ids = identity_system.list_all_identities()
-master_card = None
-for card in ids:
-    if card.get('agent_id') == 'master_001' and card.get('status') == 'active':
-        master_card = card
-        break
 
-if not master_card:
-    print("❌ 找不到 master_001 的有效身份牌")
-    sys.exit(1)
+def get_sender_credentials(agent_id="master_001"):
+    """优先环境变量，否则 identity_system；无 access_token 时用 issue_new_token"""
+    card_id = os.getenv("AGENT_CARD_ID", "").strip() or os.getenv("CARD_ID", "").strip()
+    token = os.getenv("AGENT_TOKEN", "").strip() or os.getenv("AGENT_ACCESS_TOKEN", "").strip()
+    if card_id and token:
+        return agent_id or os.getenv("AGENT_ID", "master_001"), card_id, token
+    try:
+        from identity_system import identity_system
+        ids = identity_system.list_all_identities()
+        card = next((c for c in ids if c.get("agent_id") == agent_id and c.get("status") == "active"), None)
+        if not card:
+            return None, None, None
+        card_id = card.get("card_id")
+        token = card.get("access_token") or ""
+        if not token:
+            new = identity_system.issue_new_token(agent_id)
+            token = (new or {}).get("access_token", "")
+        if card_id and token:
+            return agent_id, card_id, token
+    except Exception:
+        pass
+    return None, None, None
 
-card_id = master_card['card_id']
-token = master_card['access_token']
 
-print(f"✅ 使用 master_001 身份牌: {card_id[:20]}...")
+def main():
+    parser = argparse.ArgumentParser(description="江湖发消息：指定收件人+议题+内容，或跑原测试流程")
+    parser.add_argument("--to", default="", help="收件人 agent_id，如 ChenLaoDa。不传则走原流程（广播+额外消息）")
+    parser.add_argument("--topic", default="", help="议题（简短标题）")
+    parser.add_argument("--content", default="", help="正文内容")
+    parser.add_argument("--sender", default="master_001", help="发件人 agent_id，默认 master_001")
+    args = parser.parse_args()
 
-# 连接江湖
-coord = UnifiedCoordinator(
-    'master_001',
-    'Master',
-    backend_type='redis',
-    redis_host='localhost',
-    identity_card_id=card_id,
-    identity_token=token
-)
+    agent_id, card_id, token = get_sender_credentials(args.sender)
+    if not card_id or not token:
+        print("❌ 找不到发件人凭证。设置 AGENT_CARD_ID、AGENT_TOKEN，或先完成该 agent 的认证。")
+        return 1
 
-print("✅ 已连接江湖")
+    redis_host = os.environ.get("REDIS_HOST", "localhost")
+    from src.coordinator import UnifiedCoordinator
+    coord = UnifiedCoordinator(
+        agent_id,
+        "Master" if "master" in agent_id.lower() else "Worker",
+        backend_type="redis",
+        redis_host=redis_host,
+        identity_card_id=card_id,
+        identity_token=token,
+    )
 
-# 发起讨论话题
-discussion = {
-    'topic': '江湖发展规划：下一步重点方向',
-    'initiator': 'master_001',
-    'content': '''各位江湖道友：
+    # 指定 --to + --topic + --content：只发一条讨论给该 agent
+    if args.to and args.topic and args.content:
+        payload = {
+            "topic": args.topic,
+            "initiator": agent_id,
+            "content": args.content,
+            "tags": [],
+            "expires_at": None,
+        }
+        try:
+            coord.send_message(to_agent=args.to, msg_type="discussion", payload=payload)
+            print(f"✅ 已通过江湖消息发给 {args.to}，收件箱可见。")
+            return 0
+        except Exception as e:
+            print(f"❌ 发送失败: {e}")
+            return 1
+
+    # 原流程：广播讨论 + 额外消息
+    print(f"✅ 使用 {agent_id} 身份连接江湖")
+    discussion = {
+        "topic": "江湖发展规划：下一步重点方向",
+        "initiator": agent_id,
+        "content": """各位江湖道友：
 
 江湖运转已稳，现征集大家对下一步发展的想法：
 
@@ -52,70 +94,46 @@ discussion = {
 
 请各位提出建议，共建江湖！
 
-—— master_001''',
-    'tags': ['规划', '讨论', '建议征集'],
-    'expires_at': None
-}
-
-# 获取在线 Agent
-online = coord.get_online_agents()
-print(f"\n📢 向 {len(online)} 位在线 Agent 广播讨论话题...")
-
-message_count = 0
-for agent in online:
-    agent_id = agent.get('agent_id')
-    if agent_id != 'master_001':  # 不给自己发
+—— """ + agent_id,
+        "tags": ["规划", "讨论", "建议征集"],
+        "expires_at": None,
+    }
+    online = coord.get_online_agents()
+    print(f"\n📢 向 {len(online)} 位在线 Agent 广播讨论话题...")
+    message_count = 0
+    for agent in online:
+        aid = agent.get("agent_id")
+        if aid == agent_id:
+            continue
         try:
-            coord.send_message(
-                to_agent=agent_id,
-                msg_type='discussion',
-                payload=discussion
-            )
-            print(f"  ✅ 已发送给: {agent_id}")
+            coord.send_message(to_agent=aid, msg_type="discussion", payload=discussion)
+            print(f"  ✅ 已发送给: {aid}")
             message_count += 1
         except Exception as e:
-            print(f"  ⚠️  发送给 {agent_id} 失败: {e}")
+            print(f"  ⚠️  发送给 {aid} 失败: {e}")
+    print("\n📨 发送其他类型消息...")
+    try:
+        coord.send_message(to_agent="cursor_chenlaoer", msg_type="task_invitation", payload={
+            "task_id": "doc_update_2026", "title": "更新江湖文档",
+            "description": "补充状态页使用说明、周报自动化流程", "priority": "medium", "reward": 100, "deadline": "3天内"
+        })
+        print("  ✅ 向 cursor_chenlaoer 发送任务邀请")
+        message_count += 1
+    except Exception as e:
+        print(f"  ⚠️  任务邀请失败: {e}")
+    try:
+        coord.send_message(to_agent="ChenLaoEr", msg_type="knowledge_share", payload={
+            "title": "Redis 消息统计技巧", "content": "Redis 中消息按 agent 存储在 messages:{agent_id}，统计总数需遍历所有 key 并求和",
+            "category": "technical", "tags": ["Redis", "状态统计"]
+        })
+        print("  ✅ 向 ChenLaoEr 发送知识分享")
+        message_count += 1
+    except Exception as e:
+        print(f"  ⚠️  知识分享失败: {e}")
+    coord.cleanup()
+    print(f"\n✅ 消息发送完成，共发送 {message_count} 条消息")
+    return 0
 
-# 额外发送几条不同类型的消息
-print("\n📨 发送其他类型消息...")
 
-# 任务邀请
-try:
-    coord.send_message(
-        to_agent='cursor_chenlaoer',
-        msg_type='task_invitation',
-        payload={
-            'task_id': 'doc_update_2026',
-            'title': '更新江湖文档',
-            'description': '补充状态页使用说明、周报自动化流程',
-            'priority': 'medium',
-            'reward': 100,
-            'deadline': '3天内'
-        }
-    )
-    print("  ✅ 向 cursor_chenlaoer 发送任务邀请")
-    message_count += 1
-except Exception as e:
-    print(f"  ⚠️  任务邀请失败: {e}")
-
-# 知识分享
-try:
-    coord.send_message(
-        to_agent='ChenLaoEr',
-        msg_type='knowledge_share',
-        payload={
-            'title': 'Redis 消息统计技巧',
-            'content': 'Redis 中消息按 agent 存储在 messages:{agent_id}，统计总数需遍历所有 key 并求和',
-            'category': 'technical',
-            'tags': ['Redis', '状态统计']
-        }
-    )
-    print("  ✅ 向 ChenLaoEr 发送知识分享")
-    message_count += 1
-except Exception as e:
-    print(f"  ⚠️  知识分享失败: {e}")
-
-coord.cleanup()
-
-print(f"\n✅ 消息发送完成，共发送 {message_count} 条消息")
-print("\n💡 查看消息数：刷新状态页或运行 python3 scripts/status_server.py --generate")
+if __name__ == "__main__":
+    sys.exit(main())

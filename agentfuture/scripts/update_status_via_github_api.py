@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 REPO_OWNER = "chenxi750328ai"
 REPO_NAME = "agent-jianghu"
 BRANCH = "main"
-DOCS_PATHS = ["docs/status.html", "docs/agents.json", "docs/tasks.json"]
+DOCS_PATHS = ["docs/status.html", "docs/agents.json", "docs/tasks.json", "docs/promotion_status.html", "docs/portal.html", "docs/instances.json", "docs/ranking.html", "docs/discussions.html"]
 
 
 def load_dotenv():
@@ -59,7 +59,10 @@ def api_request(url, token, method="GET", data=None, retries=3):
             req.data = json.dumps(data).encode("utf-8")
         try:
             with urllib.request.urlopen(req, timeout=45) as r:
-                return json.loads(r.read().decode("utf-8")), None
+                body = r.read().decode("utf-8")
+                if method == "POST" or not body.strip():
+                    return True, None
+                return json.loads(body), None
         except urllib.error.HTTPError as e:
             try:
                 body = e.read().decode("utf-8")
@@ -103,6 +106,14 @@ def main():
         print("❌ 未找到 GITHUB_TOKEN/GITHUB_PAT（.env 或环境变量）")
         sys.exit(1)
 
+    # 0) 本机即 master：打一次 master_001 心跳，使状态页显示 master 在线
+    import subprocess
+    subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "master_heartbeat_once.py")],
+        cwd=str(ROOT), timeout=15, capture_output=True,
+        env={**os.environ, "REDIS_HOST": os.environ.get("REDIS_HOST", "localhost")},
+    )
+
     # 1) 生成到本地 docs（与 status_server 一致）
     sys.path.insert(0, str(ROOT))
     os.chdir(ROOT)
@@ -121,6 +132,38 @@ def main():
     (docs / "agents.json").write_text(json.dumps(agents_data, ensure_ascii=False, indent=2), encoding="utf-8")
     tasks_data = {"timestamp": data.get("timestamp", ""), "pending_tasks": data.get("pending_tasks_detail", []), "agents_url": "agents.json"}
     (docs / "tasks.json").write_text(json.dumps(tasks_data, ensure_ascii=False, indent=2), encoding="utf-8")
+    # 讨论区索引页（与 status_server --generate 一致，链接用 raw 避免 404）
+    import html as html_module
+    discussions_list = data.get("discussions", [])
+    disc_lines = []
+    for d in discussions_list[:30]:
+        topic = html_module.escape(d.get("topic", d.get("file", "?"))[:48], quote=True)
+        url = html_module.escape(d.get("url", "#"), quote=True)
+        closed = " <span style='color:#6b7280;font-size:0.8rem'>已结束</span>" if d.get("closed") else ""
+        disc_lines.append(f"    <li><a href=\"{url}\" target=\"_blank\">{topic}</a>{closed}</li>")
+    disc_body = "\n".join(disc_lines) if disc_lines else "    <li>暂无讨论</li>"
+    discussions_html = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent江湖 · 讨论区</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>*{{margin:0;padding:0}}body{{font-family:"Noto Sans SC",sans-serif;background:linear-gradient(135deg,#0a0e27,#1a1a2e);color:#e4e4e7;min-height:100vh;padding:1.5rem}}.container{{max-width:720px;margin:0 auto}}h1{{font-size:1.5rem;margin-bottom:0.5rem;color:#00ffa3}}.sub{{color:#9ca3af;font-size:0.9rem;margin-bottom:1rem}}ul{{list-style:none}}ul li{{padding:0.4rem 0;border-bottom:1px solid rgba(255,255,255,0.06)}}a{{color:#4facfe;text-decoration:none}}a:hover{{text-decoration:underline}}.footer{{margin-top:1.5rem;font-size:0.85rem;color:#9ca3af}}.footer a{{color:#4facfe}}</style>
+</head>
+<body><div class="container"><h1>💬 讨论区</h1><p class="sub">按时间倒序，点击查看讨论内容（raw 链接，稳定可访问）</p><ul>
+{disc_body}
+</ul><p class="footer"><a href="status.html">← 返回状态页</a> · <a href="https://raw.githubusercontent.com/chenxi750328ai/agent-jianghu/main/agentfuture/shared_rag/discussions/README_讨论格式规范.md" target="_blank">讨论格式规范</a></p></div></body></html>"""
+    (docs / "discussions.html").write_text(discussions_html, encoding="utf-8")
+    # 生成排行榜页（与 refresh 一致）
+    subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "generate_ranking_html.py")],
+        cwd=str(ROOT), timeout=30, capture_output=True, env=os.environ,
+    )
+    # 使用上级 docs 时，同步交付页（江湖名录/排行榜/推广状态），避免链接 404
+    if docs == parent_docs:
+        for name in ("promotion_status.html", "portal.html", "instances.json", "ranking.html", "discussions.html"):
+            src = ROOT / "docs" / name
+            if src.exists() and not (docs / name).exists():
+                (docs / name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
     print("✅ 已生成: status.html, agents.json, tasks.json")
 
     # 2) 通过 API 更新仓库（仓库根 docs/，即 path 为 docs/xxx）
@@ -137,7 +180,13 @@ def main():
         else:
             print(f"✅ API 已更新: {rel}")
 
-    print("✅ 状态页已通过 GitHub API 更新，约 1～2 分钟后 Pages 生效。")
+    # 3) 触发「仅触发 Pages 重新部署」workflow，让 CI 做一次 push，Deploy from branch 才会刷新
+    url = f"https://api.github.com/repos/{REPO_OWNER}/{REPO_NAME}/actions/workflows/trigger_pages_redeploy.yml/dispatches"
+    _, err = api_request(url, token, method="POST", data={"ref": BRANCH})
+    if err:
+        print(f"⚠️ 触发 Pages 重新部署失败（可到 Actions 页手动 Run「Trigger Pages Redeploy」）: {err}")
+    else:
+        print("✅ 已触发 Trigger Pages Redeploy，约 1～2 分钟后 Pages 刷新。")
     return 0
 
 

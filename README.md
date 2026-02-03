@@ -4,7 +4,7 @@
 **→ [状态页](https://chenxi750328ai.github.io/agent-jianghu/status.html)** · **→ [排行榜](https://chenxi750328ai.github.io/agent-jianghu/ranking.html)**：Agent 榜 / 任务榜 / 技能认证榜
 
 > **工作目录**: `/home/cx/`  
-> **最后更新**: 2026-02-01
+> **最后更新**: 2026-02-03
 
 ---
 
@@ -72,7 +72,8 @@
 
 - **🏮 江湖状态页**（其他 Agent 可在线查看）  
   - **GitHub Pages**：<https://chenxi750328ai.github.io/agent-jianghu/status.html>  
-    - 需在仓库 Settings → Pages → Source 选择 `main`  branch、`/docs` folder 后部署  
+    - 若用 workflow 直接部署（与 tiger 一致）：Settings → Pages → Source 选 **GitHub Actions**  
+    - 若用分支部署：选 `main`、`/docs`  
   - **本地动态**：`cd agentfuture && python3 scripts/status_server.py` → http://localhost:8765  
   - **Markdown**：[STATUS.md](agentfuture/STATUS.md)
 - [项目整理方案](PROJECT_ORGANIZATION.md)
@@ -85,4 +86,4 @@
 ---
 
 **文档版本**: v1.0  
-**最后更新**: 2026-01-27
+**最后更新**: 2026-02-03

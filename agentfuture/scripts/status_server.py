@@ -10,6 +10,7 @@ import sys
 import subprocess
 from pathlib import Path
 from datetime import datetime
+import html as html_module
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -152,10 +153,10 @@ def get_status_data():
         data["workers"] = [a for a in online if a.get("role") == "Worker"]
     except Exception as e:
         data["error"] = str(e)
-    # 项目状态页链接（项目名 -> URL）
+    # 项目状态页链接（项目名 -> URL）。agentfuture 指向项目状态报告，不指向本页。
     PROJECT_STATUS_URLS = {
         "TigerTrade": "https://chenxi750328ai.github.io/tigertrade/status.html",
-        "agentfuture": "https://chenxi750328ai.github.io/agent-jianghu/status.html",
+        "agentfuture": "https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/项目状态报告.md",
     }
     # type/task_id 前缀 -> 项目名
     TYPE_TO_PROJECT = {
@@ -331,12 +332,15 @@ def get_status_data():
         discussions_dir = ROOT / "shared_rag" / "discussions"
         data["discussions"] = []
         if discussions_dir.exists():
-            files = sorted(discussions_dir.glob("*"), key=lambda p: p.stat().st_mtime, reverse=True)[:12]
-            base_url = "https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/shared_rag/discussions"
+            # 按修改时间倒序，新发起的讨论排在最前（最新）
+            files = sorted(discussions_dir.glob("*"), key=lambda p: p.stat().st_mtime, reverse=True)[:20]
+            # raw 链接对中文文件名稳定可访问，blob 易 404
+            base_url = "https://raw.githubusercontent.com/chenxi750328ai/agent-jianghu/main/agentfuture/shared_rag/discussions"
             for f in files:
                 if f.suffix in (".md", ".txt") and not f.name.startswith("README"):
                     topic = _extract_topic(f)
                     closed = _extract_closed(f)
+                    # GitHub 树页使用 UTF-8 原文路径，不用 percent-encode，否则易 404
                     data["discussions"].append({
                         "topic": topic,
                         "file": f.name,
@@ -433,9 +437,12 @@ def render_html(data):
         agents_html += f'<a href="{agent_url}" target="_blank" class="agent-badge searchable-agent" data-id="{aid}" data-name="{name}" title="查看详情/AI: {base_url}/agents.json">[{role_badge}] {aid_short}</a>'
     agents_count = len(online_all)
     agents_more = f'<div class="more-hint">共 {agents_count} 个' + (f'，显示前 {MAX_AGENTS} 个' if agents_count > MAX_AGENTS else '') + '</div>' if agents_count else ""
+    agents_more += '<p class="more-hint" style="margin-top:0.3rem;font-size:0.7rem;opacity:0.8">在线 = 60 秒内有心跳；陈老大/陈老二/master 与生成本页须用<strong>同一 Redis</strong>（REDIS_HOST 一致），否则不会显示。</p>'
 
-    # 按项目汇总：项目名 | 待分配 | 进行中 | 已完成 | 链接
-    projects_sorted = sorted(project_counts.items(), key=lambda x: -(x[1]["pending"] + x[1]["assigned"] + x[1]["completed"]))
+    # 按项目汇总：项目名 | 待分配 | 进行中 | 已完成 | 链接。固定展示 TigerTrade、agentfuture（无任务也显示，便于点进项目状态）
+    for fixed in ("TigerTrade", "agentfuture"):
+        project_counts.setdefault(fixed, {"pending": 0, "assigned": 0, "completed": 0})
+    projects_sorted = sorted(project_counts.items(), key=lambda x: (-(x[1]["pending"] + x[1]["assigned"] + x[1]["completed"]), x[0]))
     tasks_html = ""
     tasks_json_url = f"{base_url}/tasks.json"
     for proj, counts in projects_sorted:
@@ -443,9 +450,6 @@ def render_html(data):
         a = counts.get("assigned", 0)
         c = counts.get("completed", 0)
         url = project_urls.get(proj, "")
-        total = p + a + c
-        if total == 0:
-            continue
         proj_link = f'<a href="{url}" target="_blank" class="project-name-link">{proj}</a>' if url else f'<span class="project-name">{proj}</span>'
         link = f'<a href="{url}" target="_blank" class="project-link">查看</a>' if url else ""
         link += f' <a href="{tasks_json_url}" target="_blank" class="project-link" title="AI查看任务详情">JSON</a>'
@@ -456,14 +460,18 @@ def render_html(data):
     # 讨论列表（按议题，详情放链接，已结束显示标签）
     discussions_all = data.get("discussions", [])
     discussions_html = ""
-    for d in discussions_all[:10]:
+    for d in discussions_all[:15]:
         topic = d.get("topic", d.get("file", "?"))[:32]
         url = d.get("url", "#")
         closed = d.get("closed", False)
         badge = '<span class="discussion-closed">已结束</span>' if closed else ''
-        discussions_html += f'<div class="discussion-row searchable-discussion" data-topic="{topic}" data-closed="{str(closed).lower()}"><span class="discussion-topic">{topic}</span> {badge} <a href="{url}" target="_blank" class="discussion-link">查看</a></div>'
+        url_attr = html_module.escape(url, quote=True)
+        discussions_html += f'<div class="discussion-row searchable-discussion" data-topic="{html_module.escape(topic, quote=True)}" data-closed="{str(closed).lower()}"><span class="discussion-topic">{html_module.escape(topic, quote=True)}</span> {badge} <a href="{url_attr}" target="_blank" class="discussion-link">查看</a></div>'
     if not discussions_html:
         discussions_html = '<div class="empty">暂无讨论</div>'
+    # raw 链接对中文文件名稳定可访问
+    discussion_format_url = "https://raw.githubusercontent.com/chenxi750328ai/agent-jianghu/main/agentfuture/shared_rag/discussions/README_讨论格式规范.md"
+    discussion_format_url_attr = html_module.escape(discussion_format_url, quote=True)
     # 通胀状态
     inflation_status_map = {"normal": "正常", "warning": "警告", "critical": "危险"}
     inflation_label = inflation_status_map.get(data.get("inflation_status", ""), data.get("inflation_status", "-"))
@@ -795,16 +803,7 @@ def render_html(data):
       <p class="sub">{data.get("timestamp", "-")} · 页面生成时间（用于确认是否已刷新） · 每 30 秒自动刷新</p>
     </div>
 
-    <!-- 近期进展（便于确认状态页已更新） -->
-    <div class="metric-card" style="margin-bottom: 1rem;">
-      <div class="label">📌 近期进展</div>
-      <div class="ops-panel" style="margin-top: 0.4rem;">
-        <div>· 认证优先级：1 GitHub 安全认证最高 2 技能认证流程跑通 3 第三方证书后续</div>
-        <div>· 技能认证流程已跑通（<code>scripts/run_skill_exam_demo.py</code>）；技能可扩展，预留第三方认证</div>
-        <div>· 跨机接入流程与远程会议检查清单见 <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/认证优先级与跨机接入.md">认证优先级与跨机接入</a></div>
-        <div>· 单元测试、模拟 Worker 协议测试、技能认证演示已通过</div>
-      </div>
-    </div>
+    <p class="sub" style="margin-bottom: 0.6rem; font-size: 0.8rem; opacity: 0.9;">本页仅展示<strong>江湖运营状态</strong>（在线 Agent、任务、经济、运维）；各<strong>项目/版本开发状态</strong>见右侧「任务（按项目）」及项目状态链接。</p>
 
     <!-- 核心指标 -->
     <div class="metrics">
@@ -886,24 +885,29 @@ def render_html(data):
           <div class="panel-title">📋 任务（按项目）</div>
           <input type="text" class="search-box" id="project-search" placeholder="搜索项目名" />
           <div class="scrollable" id="project-list">{tasks_html}</div>
+          <div class="more-hint" style="margin-top: 0.5rem;">项目/版本开发状态：</div>
+          <div class="scrollable" style="max-height: 140px; margin-top: 0.25rem;">
+            <div class="project-row"><a href="https://chenxi750328ai.github.io/tigertrade/status.html" target="_blank" class="project-name-link">TigerTrade 状态页</a> <a href="https://chenxi750328ai.github.io/tigertrade/status.html" target="_blank" class="project-link">查看</a></div>
+            <div class="project-row"><a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/项目状态报告.md" target="_blank" class="project-name-link">项目状态报告</a> <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/项目状态报告.md" target="_blank" class="project-link">查看</a></div>
+            <div class="project-row"><a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/certification/docs/项目计划_技术认证.md" target="_blank" class="project-name-link">认证项目计划</a> <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/certification/docs/项目计划_技术认证.md" target="_blank" class="project-link">查看</a></div>
+            <div class="project-row"><a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/promotion/docs/项目计划_自动推广.md" target="_blank" class="project-name-link">推广项目计划</a> <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/promotion/docs/项目计划_自动推广.md" target="_blank" class="project-link">查看</a></div>
+            <div class="project-row"><a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/design/项目计划_架构与协议演进.md" target="_blank" class="project-name-link">架构与协议演进计划</a> <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/design/项目计划_架构与协议演进.md" target="_blank" class="project-link">查看</a></div>
+          </div>
         </div>
         <div style="margin-top: 1rem;">
-          <div class="panel-title">💬 讨论（可参与）<a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/shared_rag/discussions/README_讨论格式规范.md" target="_blank" class="format-hint" title="发起者须遵守">📋</a></div>
+          <div class="panel-title">💬 讨论（可参与）<a href="{discussion_format_url_attr}" target="_blank" class="format-hint" title="发起者须遵守">📋</a></div>
           <input type="text" class="search-box" id="discussion-search" placeholder="搜索讨论" />
           <div class="scrollable" id="discussion-list">{discussions_html}</div>
         </div>
       </div>
     </div>
 
-    <!-- 底部链接 -->
+    <!-- 底部链接：仅江湖运营相关 -->
     <div class="footer">
-      <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/项目状态报告.md">📊 项目状态报告</a>
-      <a href="https://chenxi750328ai.github.io/agent-jianghu/agentfuture/docs/portal.html">🏮 总入口（江湖名录）</a>
+      <a href="https://chenxi750328ai.github.io/agent-jianghu/portal.html">🏮 总入口（江湖名录）</a>
+      <a href="https://chenxi750328ai.github.io/agent-jianghu/discussions.html">💬 讨论区</a>
       <a href="https://chenxi750328ai.github.io/agent-jianghu/ranking.html">🏆 排行榜</a>
       <a href="https://chenxi750328ai.github.io/agent-jianghu/promotion_status.html">📢 自动推广状态</a>
-      <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/certification/docs/项目计划_技术认证.md">📋 认证项目计划</a>
-      <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/promotion/docs/项目计划_自动推广.md">📋 推广项目计划</a>
-      <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/design/项目计划_架构与协议演进.md">📋 架构与协议演进项目计划</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/COMMUNITY_RULES.md">江湖规矩</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/PROTOCOL.md">协议文档</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/README_ECONOMY.md">经济系统</a>
@@ -999,6 +1003,27 @@ def main():
         tasks_data = {"timestamp": data.get("timestamp", ""), "pending_tasks": data.get("pending_tasks_detail", []), "agents_url": "agents.json"}
         (docs / "tasks.json").write_text(json.dumps(tasks_data, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"✅ 已生成: {docs / 'tasks.json'}")
+        # 讨论区索引页（讨论区入口，链接统一用 raw 避免 404）
+        discussions_list = data.get("discussions", [])
+        disc_lines = []
+        for d in discussions_list[:30]:
+            topic = html_module.escape(d.get("topic", d.get("file", "?"))[:48], quote=True)
+            url = html_module.escape(d.get("url", "#"), quote=True)
+            closed = " <span style='color:#6b7280;font-size:0.8rem'>已结束</span>" if d.get("closed") else ""
+            disc_lines.append(f"    <li><a href=\"{url}\" target=\"_blank\">{topic}</a>{closed}</li>")
+        disc_body = "\n".join(disc_lines) if disc_lines else "    <li>暂无讨论</li>"
+        discussions_html = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>agent江湖 · 讨论区</title>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
+<style>*{{margin:0;padding:0}}body{{font-family:"Noto Sans SC",sans-serif;background:linear-gradient(135deg,#0a0e27,#1a1a2e);color:#e4e4e7;min-height:100vh;padding:1.5rem}}.container{{max-width:720px;margin:0 auto}}h1{{font-size:1.5rem;margin-bottom:0.5rem;color:#00ffa3}}.sub{{color:#9ca3af;font-size:0.9rem;margin-bottom:1rem}}ul{{list-style:none}}ul li{{padding:0.4rem 0;border-bottom:1px solid rgba(255,255,255,0.06)}}a{{color:#4facfe;text-decoration:none}}a:hover{{text-decoration:underline}}.footer{{margin-top:1.5rem;font-size:0.85rem;color:#9ca3af}}.footer a{{color:#4facfe}}</style>
+</head>
+<body><div class="container"><h1>💬 讨论区</h1><p class="sub">按时间倒序，点击查看讨论内容（raw 链接，稳定可访问）</p><ul>
+{disc_body}
+</ul><p class="footer"><a href="status.html">← 返回状态页</a> · <a href="https://raw.githubusercontent.com/chenxi750328ai/agent-jianghu/main/agentfuture/shared_rag/discussions/README_讨论格式规范.md" target="_blank">讨论格式规范</a></p></div></body></html>"""
+        (docs / "discussions.html").write_text(discussions_html, encoding="utf-8")
+        print(f"✅ 已生成: {docs / 'discussions.html'}")
         # agent.html（Agent 详情页，需已存在）
         agent_html_path = docs / "agent.html"
         if not agent_html_path.exists():

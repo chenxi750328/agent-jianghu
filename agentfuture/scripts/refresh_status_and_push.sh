@@ -6,7 +6,9 @@ set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 echo "生成 STATUS（使用 REDIS_HOST=${REDIS_HOST:-localhost}）..."
+python3 scripts/master_heartbeat_once.py || true
 python3 scripts/status_server.py --generate
+python3 scripts/generate_ranking_html.py || true
 # 与 status_server 一致：若上级目录有 docs/ 则从上级提交 docs/；否则从 ROOT 提交 docs/
 if [ -d "$ROOT/../docs" ]; then
   GIT_ROOT="$(cd "$ROOT/.." && pwd)"
@@ -14,6 +16,13 @@ else
   GIT_ROOT="$ROOT"
 fi
 cd "$GIT_ROOT"
+# 同步交付页到部署用 docs（避免江湖名录/排行榜/推广状态 404）
+for f in promotion_status.html portal.html instances.json ranking.html discussions.html; do
+  if [ "$GIT_ROOT" != "$ROOT" ] && [ -f "$ROOT/docs/$f" ]; then
+    cp "$ROOT/docs/$f" "$GIT_ROOT/docs/$f"
+  fi
+  [ -f "$GIT_ROOT/docs/$f" ] && git add "docs/$f"
+done
 git add docs/status.html docs/agents.json docs/tasks.json
 if git diff --staged --quiet; then
   echo "无变更，无需推送"
