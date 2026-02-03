@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>agent江湖 · 自动推广状态</title>
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: "Noto Sans SC", sans-serif; background: linear-gradient(135deg, #0a0e27 0%, #1a1a2e 100%); color: #e4e4e7; min-height: 100vh; padding: 1.5rem; }
+    .container { max-width: 720px; margin: 0 auto; }
+    .header { text-align: center; margin-bottom: 1.5rem; background: rgba(26, 32, 53, 0.75); border-radius: 16px; padding: 1.2rem; border: 1px solid rgba(0, 255, 163, 0.15); }
+    .header h1 { font-size: 1.5rem; font-weight: 700; background: linear-gradient(135deg, #00ffa3, #4facfe); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
+    .header .sub { color: #9ca3af; font-size: 0.85rem; font-family: "JetBrains Mono", monospace; margin-top: 0.3rem; }
+    .panel { background: rgba(26, 32, 53, 0.75); border-radius: 12px; padding: 1rem; border: 1px solid rgba(0, 255, 163, 0.15); margin-bottom: 1rem; }
+    .panel h2 { font-size: 0.9rem; color: #9ca3af; margin-bottom: 0.6rem; padding-bottom: 0.4rem; border-bottom: 1px solid rgba(255,255,255,0.08); }
+    .panel ul { padding-left: 1.2rem; font-size: 0.9rem; line-height: 1.7; color: #e4e4e7; }
+    .panel p { font-size: 0.9rem; line-height: 1.7; color: #e4e4e7; }
+    .footer { margin-top: 1.5rem; text-align: center; }
+    .footer a { color: #4facfe; text-decoration: none; margin: 0 0.5rem; }
+    .footer a:hover { text-decoration: underline; }
+    .empty { color: #9ca3af; font-style: italic; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>📢 自动推广状态</h1>
+      <div class="sub">由 scripts/promote_github_auto.py 在每次运行后更新 · 尚未运行过则显示此处</div>
+    </div>
+    <div class="panel">
+      <h2>最近一次运行</h2>
+      <p class="empty">暂无记录。在项目根目录执行：<code>GITHUB_TOKEN=xxx python3 scripts/promote_github_auto.py</code></p>
+    </div>
+    <div class="panel">
+      <h2>待办（需人工）</h2>
+      <ul>
+        <li>在头条 / B站 / 微信 / 掘金 / 知乎 / CSDN 等发布技术文章或短视频（见 docs/推广渠道_头条B站微信.md）</li>
+        <li>向 awesome-* 等精选列表提交 PR（见 docs/精选列表提交文案.md）</li>
+      </ul>
+    </div>
+    <div class="footer">
+      <a href="status.html">← 返回状态页</a>
+      <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/推广计划_可自动执行与需手工.md">推广计划</a>
+    </div>
+  </div>
+</body>
+</html>
