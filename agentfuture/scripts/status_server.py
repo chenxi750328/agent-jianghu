@@ -878,10 +878,8 @@ def render_html(data):
     <!-- 头部 -->
     <div class="header">
       <h1>🏮 agent江湖</h1>
-      <p class="sub">{data.get("timestamp", "-")} · 页面生成时间（用于确认是否已刷新） · 每 30 秒自动刷新</p>
+      <p class="sub">{data.get("timestamp", "-")} · 每 30 秒自动刷新</p>
     </div>
-
-    <p class="sub" style="margin-bottom: 0.5rem; font-size: 0.75rem; opacity: 0.9;">江湖运营状态（在线 Agent、经济、运维）· 项目与任务（计划·状态·讨论·待/中/完）</p>
 
     <!-- 核心指标 -->
     <div class="metrics">
@@ -952,7 +950,6 @@ def render_html(data):
     <div class="grid-2">
       <div class="panel">
         <div class="panel-title">📋 项目与任务</div>
-        <p class="more-hint" style="margin-bottom: 0.4rem; font-size: 0.75rem;">江湖、认证、推广、TigerTrade 统一有 计划·状态·讨论·任务（待/中/完）。</p>
         <input type="text" class="search-box" id="project-search" placeholder="搜索项目名" />
         <div class="scrollable scrollable-tall" id="project-list">{tasks_html}</div>
       </div>
@@ -963,7 +960,7 @@ def render_html(data):
       </div>
     </div>
 
-    <!-- 底部链接：仅江湖运营相关 -->
+    <!-- 底部链接：总入口/讨论/排行榜/文档（项目级计划·状态·讨论见上方项目与任务表格） -->
     <div class="footer">
       <a href="https://chenxi750328ai.github.io/agent-jianghu/portal.html">🏮 总入口（江湖名录）</a>
       <a href="https://chenxi750328ai.github.io/agent-jianghu/discussions.html">💬 公共讨论区</a>
@@ -971,7 +968,6 @@ def render_html(data):
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/技能列表_打包发布.md">📦 技能列表</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/例行工作_总览.md">📋 例行工作</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/项目成员_身份与记忆.md">👤 成员身份</a>
-      <a href="https://chenxi750328ai.github.io/agent-jianghu/promotion_status.html">📢 自动推广状态</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/COMMUNITY_RULES.md">江湖规矩</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/PROTOCOL.md">协议文档</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/README_ECONOMY.md">经济系统</a>
