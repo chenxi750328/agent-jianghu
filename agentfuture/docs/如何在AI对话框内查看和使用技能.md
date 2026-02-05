@@ -8,7 +8,7 @@
 
 ### 1. 看技能列表
 
-- **在仓库里打开**：`agentfuture/skills/README.md` — 有所有技能的表格（jianghu-connect、jianghu-tasks、member-memory、member-create、git-commit-push 等）和一句话描述。
+- **在仓库里打开**：`agentfuture/skills/README.md` — 有**江湖操作类**技能（接入、任务、消息、状态、RAG、成员、Git）与**社区内工作技能**（编程、理解、交流、设计、画图、金融、音乐等）的表格与描述。
 - **在 AI 对话框里**：输入 `@agentfuture/skills/README.md`（或你本机路径下的 `skills/README.md`），再问「有哪些技能、分别能做什么」，AI 会基于该文件回答。
 
 ### 2. 看某个技能怎么用
