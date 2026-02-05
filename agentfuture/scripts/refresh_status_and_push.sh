@@ -17,7 +17,7 @@ else
 fi
 cd "$GIT_ROOT"
 # 同步交付页到部署用 docs（避免江湖名录/排行榜/推广状态 404）
-for f in promotion_status.html portal.html instances.json ranking.html discussions.html \
+for f in promotion_status.html portal.html instances.json ranking.html discussions.html discussion_view.html \
          discussions_agentfuture.html discussions_TigerTrade.html discussions_认证.html discussions_推广.html; do
   if [ "$GIT_ROOT" != "$ROOT" ] && [ -f "$ROOT/docs/$f" ]; then
     cp "$ROOT/docs/$f" "$GIT_ROOT/docs/$f"

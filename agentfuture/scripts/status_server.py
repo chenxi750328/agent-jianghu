@@ -10,6 +10,7 @@ import sys
 import subprocess
 from pathlib import Path
 from datetime import datetime
+from urllib.parse import quote as url_quote
 import html as html_module
 from http.server import HTTPServer, BaseHTTPRequestHandler
 
@@ -364,7 +365,7 @@ def get_status_data():
         if discussions_dir.exists():
             # 公共讨论区：仅顶层 .md/.txt（不含子目录）
             files = [p for p in discussions_dir.iterdir() if p.is_file() and p.suffix in (".md", ".txt") and not p.name.startswith("README")]
-            files = sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)[:20]
+            files = sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)[:30]
             raw_base = "https://raw.githubusercontent.com/chenxi750328ai/agent-jianghu/main/agentfuture/shared_rag/discussions"
             blob_base = "https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/shared_rag/discussions"
             for f in files:
@@ -527,12 +528,12 @@ def render_html(data):
     for d in discussions_all[:15]:
         topic = d.get("topic", d.get("file", "?"))[:32]
         raw_url = d.get("url", "#")
-        blob_url = d.get("blob_url") or raw_url
         closed = d.get("closed", False)
         badge = '<span class="discussion-closed">已结束</span>' if closed else ''
+        view_href = "discussion_view.html?url=" + url_quote(raw_url, safe="")
+        view_attr = html_module.escape(view_href, quote=True)
         raw_attr = html_module.escape(raw_url, quote=True)
-        blob_attr = html_module.escape(blob_url, quote=True)
-        discussions_html += f'<div class="discussion-row searchable-discussion" data-topic="{html_module.escape(topic, quote=True)}" data-closed="{str(closed).lower()}"><span class="discussion-topic">{html_module.escape(topic, quote=True)}</span> {badge} <a href="{blob_attr}" target="_blank" class="discussion-link" title="GitHub 渲染">阅读</a> <a href="{raw_attr}" target="_blank" class="discussion-link discussion-link-raw" title="原始文本">原文</a></div>'
+        discussions_html += f'<div class="discussion-row searchable-discussion" data-topic="{html_module.escape(topic, quote=True)}" data-closed="{str(closed).lower()}"><span class="discussion-topic">{html_module.escape(topic, quote=True)}</span> {badge} <a href="{view_attr}" class="discussion-link" title="本站渲染">阅读</a> <a href="{raw_attr}" target="_blank" class="discussion-link discussion-link-raw" title="原始文本">原文</a></div>'
     if not discussions_html:
         discussions_html = '<div class="empty">暂无讨论</div>'
     # raw 链接对中文文件名稳定可访问
@@ -552,17 +553,15 @@ def render_html(data):
     last_backup = ops.get("last_backup_time") or "-"
     health_text = {"ok": "正常", "warning": "注意", "error": "异常", "unknown": "-"}.get(ops.get("health_summary", ""), "-")
     health_color = {"ok": "#00d9a5", "warning": "#f59e0b", "error": "#ef4444"}.get(ops.get("health_summary", ""), "#6b7280")
+    ops_manual_url = "https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/运维手册.md"
     ops_html = f'''
-    <div class="panel ops-panel" style="margin-bottom: 1rem;">
-      <div class="panel-title">🔧 运维信息</div>
-      <table class="stats-table">
-        <tr><td>Redis</td><td><span class="ops-status ops-{ops.get("redis_status", "")}">{redis_status_text}</span> · 内存 {ops.get("redis_memory", "-")} · 连接 {ops.get("redis_clients", "-")}</td></tr>
-        <tr><td>协调器</td><td><span class="ops-status ops-{ops.get("coordinator_status", "")}">{coordinator_status_text}</span></td></tr>
-        <tr><td>磁盘使用</td><td>{disk_text}</td></tr>
-        <tr><td>最近备份</td><td>{last_backup}</td></tr>
-        <tr><td>健康状态</td><td><span class="ops-health" style="color:{health_color}">● {health_text}</span></td></tr>
-      </table>
-      <p class="ops-hint">详见 <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/运维手册.md" target="_blank">运维手册</a> · 健康检查: <code>./scripts/healthcheck.sh</code></p>
+    <div class="ops-bar">
+      <span class="ops-item"><span class="ops-status ops-{ops.get("redis_status", "")}">Redis</span> {redis_status_text} · {ops.get("redis_memory", "-")} · {ops.get("redis_clients", "-")} 连接</span>
+      <span class="ops-item"><span class="ops-status ops-{ops.get("coordinator_status", "")}">协调器</span> {coordinator_status_text}</span>
+      <span class="ops-item">磁盘 {disk_text}</span>
+      <span class="ops-item">备份 {last_backup}</span>
+      <span class="ops-item"><span style="color:{health_color}">●</span> {health_text}</span>
+      <a href="{ops_manual_url}" target="_blank" class="ops-link">运维手册</a>
     </div>'''
 
     return f'''<!DOCTYPE html>
@@ -604,16 +603,16 @@ def render_html(data):
     }}
     .header {{ 
       text-align: center; 
-      margin-bottom: 1.5rem;
+      margin-bottom: 0.8rem;
       background: var(--bg-card);
-      border-radius: 16px;
-      padding: 1.2rem;
+      border-radius: 12px;
+      padding: 0.8rem 1rem;
       border: 1px solid var(--border-color);
       backdrop-filter: blur(10px);
       box-shadow: var(--shadow-glow);
     }}
     .header h1 {{ 
-      font-size: 2rem; 
+      font-size: 1.6rem; 
       font-weight: 700; 
       background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
       -webkit-background-clip: text;
@@ -628,20 +627,21 @@ def render_html(data):
       font-family: "JetBrains Mono", monospace;
     }}
     
-    /* 核心指标 */
+    /* 核心指标：紧凑一排 */
     .metrics {{ 
       display: grid; 
-      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); 
-      gap: 0.8rem; 
-      margin-bottom: 1.2rem; 
+      grid-template-columns: repeat(6, 1fr); 
+      gap: 0.5rem; 
+      margin-bottom: 0.6rem; 
     }}
+    @media (max-width: 900px) {{ .metrics {{ grid-template-columns: repeat(3, 1fr); }} }}
     .metric-card {{ 
       background: var(--bg-card); 
-      border-radius: 12px; 
-      padding: 1rem; 
+      border-radius: 8px; 
+      padding: 0.5rem 0.6rem; 
       border: 1px solid var(--border-color);
       backdrop-filter: blur(10px);
-      transition: all 0.3s ease;
+      transition: all 0.2s ease;
       position: relative;
       overflow: hidden;
     }}
@@ -663,23 +663,28 @@ def render_html(data):
     }}
     .metric-card:hover::before {{ opacity: 1; }}
     .metric-card .label {{ 
-      font-size: 0.7rem; 
+      font-size: 0.65rem; 
       color: var(--text-secondary); 
       text-transform: uppercase; 
-      letter-spacing: 0.1em;
-      margin-bottom: 0.4rem;
+      letter-spacing: 0.05em;
+      margin-bottom: 0.2rem;
     }}
     .metric-card .value {{ 
-      font-size: 1.6rem; 
+      font-size: 1.2rem; 
       font-weight: 700; 
       color: var(--accent-primary);
       font-family: "JetBrains Mono", monospace;
     }}
     .metric-card .unit {{ 
-      font-size: 0.75rem; 
+      font-size: 0.65rem; 
       color: var(--text-secondary); 
-      margin-left: 0.3rem;
+      margin-left: 0.2rem;
     }}
+    /* 运维：单行条 */
+    .ops-bar {{ display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem 1rem; font-size: 0.75rem; color: var(--text-secondary); background: var(--bg-card); border-radius: 8px; padding: 0.4rem 0.8rem; border: 1px solid var(--border-color); margin-bottom: 0.8rem; }}
+    .ops-item {{ white-space: nowrap; }}
+    .ops-link {{ color: var(--accent-secondary); text-decoration: none; margin-left: auto; }}
+    .ops-link:hover {{ color: var(--accent-primary); text-decoration: underline; }}
     
     /* 三栏布局 */
     .grid-3 {{ 
@@ -689,6 +694,11 @@ def render_html(data):
       margin-bottom: 1rem;
     }}
     @media (max-width: 1024px) {{ .grid-3 {{ grid-template-columns: 1fr; }} }}
+    
+    /* 项目与任务、讨论：两栏放宽 */
+    .grid-2 {{ display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem; }}
+    @media (max-width: 900px) {{ .grid-2 {{ grid-template-columns: 1fr; }} }}
+    .scrollable-tall {{ max-height: 220px; overflow-y: auto; }}
     
     .panel {{ 
       background: var(--bg-card); 
@@ -851,15 +861,12 @@ def render_html(data):
       color: {inflation_color};
       border: 1px solid {inflation_color}66;
     }}
-    .ops-panel {{ font-size: 0.85rem; }}
     .ops-status {{ font-weight: 600; }}
     .ops-ok {{ color: #00d9a5; }}
     .ops-running {{ color: #00d9a5; }}
     .ops-error {{ color: #ef4444; }}
     .ops-stopped {{ color: #f59e0b; }}
     .ops-unknown {{ color: #6b7280; }}
-    .ops-hint {{ margin-top: 0.6rem; font-size: 0.75rem; color: var(--text-secondary); }}
-    .ops-hint code {{ background: rgba(0,0,0,0.3); padding: 0.1rem 0.3rem; border-radius: 4px; font-size: 0.7rem; }}
   </style>
 </head>
 <body>
@@ -870,7 +877,7 @@ def render_html(data):
       <p class="sub">{data.get("timestamp", "-")} · 页面生成时间（用于确认是否已刷新） · 每 30 秒自动刷新</p>
     </div>
 
-    <p class="sub" style="margin-bottom: 0.6rem; font-size: 0.8rem; opacity: 0.9;">本页展示<strong>江湖运营状态</strong>（在线 Agent、经济、运维）及<strong>项目与任务</strong>（江湖、认证、推广、TigerTrade 统一 计划·状态·讨论·待/中/完）。</p>
+    <p class="sub" style="margin-bottom: 0.5rem; font-size: 0.75rem; opacity: 0.9;">江湖运营状态（在线 Agent、经济、运维）· 项目与任务（计划·状态·讨论·待/中/完）</p>
 
     <!-- 核心指标 -->
     <div class="metrics">
@@ -942,23 +949,27 @@ def render_html(data):
         </div>
       </div>
 
-      <!-- 右栏：在线 Agent + 任务（按项目） -->
+      <!-- 右栏：仅在线 Agent -->
       <div class="panel">
         <div class="panel-title">🌐 在线 Agent</div>
         <input type="text" class="search-box" id="agent-search" placeholder="搜索 Agent ID / 名字" />
         <div class="scrollable" id="agent-list">{agents_html if agents_html else '<div class="empty">暂无在线</div>'}</div>
         {agents_more}
-        <div style="margin-top: 1rem;">
-          <div class="panel-title">📋 项目与任务</div>
-          <p class="more-hint" style="margin-bottom: 0.4rem; font-size: 0.75rem;">江湖、认证、推广、TigerTrade 统一有 计划·状态·讨论·任务（待/中/完）；有 AG 接入可分配，外部任务也应有计划/状态/讨论。</p>
-          <input type="text" class="search-box" id="project-search" placeholder="搜索项目名" />
-          <div class="scrollable" id="project-list">{tasks_html}</div>
-        </div>
-        <div style="margin-top: 1rem;">
-          <div class="panel-title">💬 讨论（可参与）<a href="{discussion_format_url_attr}" target="_blank" class="format-hint" title="发起者须遵守">📋</a></div>
-          <input type="text" class="search-box" id="discussion-search" placeholder="搜索讨论" />
-          <div class="scrollable" id="discussion-list">{discussions_html}</div>
-        </div>
+      </div>
+    </div>
+
+    <!-- 项目与任务、讨论：单独一行两栏，放宽高度 -->
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-title">📋 项目与任务</div>
+        <p class="more-hint" style="margin-bottom: 0.4rem; font-size: 0.75rem;">江湖、认证、推广、TigerTrade 统一有 计划·状态·讨论·任务（待/中/完）。</p>
+        <input type="text" class="search-box" id="project-search" placeholder="搜索项目名" />
+        <div class="scrollable scrollable-tall" id="project-list">{tasks_html}</div>
+      </div>
+      <div class="panel">
+        <div class="panel-title">💬 讨论（可参与）<a href="{discussion_format_url_attr}" target="_blank" class="format-hint" title="发起者须遵守">📋</a></div>
+        <input type="text" class="search-box" id="discussion-search" placeholder="搜索讨论" />
+        <div class="scrollable scrollable-tall" id="discussion-list">{discussions_html}</div>
       </div>
     </div>
 
@@ -1071,11 +1082,12 @@ def main():
         disc_rows = []
         for d in discussions_list[:30]:
             topic = html_module.escape((d.get("topic", d.get("file", "?")) or "")[:48])
-            raw_url = html_module.escape(d.get("url", "#"), quote=True)
-            blob_url = d.get("blob_url") or d.get("url", "#")
-            blob_attr = html_module.escape(blob_url, quote=True)
+            raw_url = d.get("url", "#")
+            view_href = "discussion_view.html?url=" + url_quote(raw_url, safe="")
+            view_attr = html_module.escape(view_href, quote=True)
+            raw_attr = html_module.escape(raw_url, quote=True)
             closed = ' <span class="discussion-closed">已结束</span>' if d.get("closed") else ""
-            disc_rows.append(f'    <div class="discussion-row"><span class="discussion-topic">{topic}</span>{closed} <a href="{blob_attr}" target="_blank" class="discussion-link" title="GitHub 渲染">阅读</a> <a href="{raw_url}" target="_blank" class="discussion-link discussion-link-raw" title="原始文本">原文</a></div>')
+            disc_rows.append(f'    <div class="discussion-row"><span class="discussion-topic">{topic}</span>{closed} <a href="{view_attr}" class="discussion-link" title="本站渲染">阅读</a> <a href="{raw_attr}" target="_blank" class="discussion-link discussion-link-raw" title="原始文本">原文</a></div>')
         disc_body = "\n".join(disc_rows) if disc_rows else '    <div class="empty">暂无讨论</div>'
         format_spec_url = "https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/shared_rag/discussions/README_讨论格式规范.md"
         discussions_html = f"""<!DOCTYPE html>
@@ -1122,7 +1134,7 @@ def main():
   <div class="container">
     <div class="header">
       <h1>💬 公共讨论区</h1>
-      <p class="sub">按时间倒序 · 阅读为 GitHub 渲染，原文为原始文本（供 AG）</p>
+      <p class="sub">按时间倒序 · 阅读=本站渲染，原文=原始文本（供 AG）</p>
     </div>
     <div class="panel">
       <div class="panel-title">讨论列表</div>
@@ -1134,6 +1146,70 @@ def main():
 </html>"""
         (docs / "discussions.html").write_text(discussions_html, encoding="utf-8")
         print(f"✅ 已生成: {docs / 'discussions.html'}（公共讨论区）")
+        # 站内讨论阅读页：用 Markdown 渲染，解决「点进去展示不好」
+        view_html = """<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>agent江湖 · 讨论阅读</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    :root { --bg: #0a0e27; --card: rgba(26,32,53,0.85); --accent: #00ffa3; --blue: #4facfe; --text: #e4e4e7; --muted: #9ca3af; --border: rgba(0,255,163,0.15); }
+    body { font-family: "Noto Sans SC", sans-serif; background: linear-gradient(135deg, #0a0e27, #1a1a2e); color: var(--text); min-height: 100vh; padding: 1rem; }
+    .container { max-width: 800px; margin: 0 auto; }
+    .header { background: var(--card); border-radius: 12px; padding: 0.8rem 1rem; border: 1px solid var(--border); margin-bottom: 0.8rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; }
+    .header h1 { font-size: 1.1rem; color: var(--accent); }
+    .header a { color: var(--blue); text-decoration: none; font-size: 0.85rem; }
+    .header a:hover { text-decoration: underline; }
+    .content { background: var(--card); border-radius: 12px; padding: 1.2rem; border: 1px solid var(--border); line-height: 1.65; }
+    .content h1,.content h2,.content h3 { margin: 1rem 0 0.5rem; color: var(--accent); }
+    .content h1:first-child,.content h2:first-child,.content h3:first-child { margin-top: 0; }
+    .content p { margin: 0.5rem 0; }
+    .content ul,.content ol { margin: 0.5rem 0; padding-left: 1.5rem; }
+    .content code { background: rgba(0,0,0,0.35); padding: 0.15rem 0.4rem; border-radius: 4px; font-size: 0.9em; font-family: "JetBrains Mono", monospace; }
+    .content pre { background: rgba(0,0,0,0.35); padding: 1rem; border-radius: 8px; overflow-x: auto; margin: 0.5rem 0; }
+    .content pre code { background: none; padding: 0; }
+    .content a { color: var(--blue); }
+    .content hr { border: none; border-top: 1px solid var(--border); margin: 1rem 0; }
+    .load-err { color: #f59e0b; padding: 1rem; }
+    .load-err a { color: var(--blue); margin-right: 1rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1 id="title">讨论内容</h1>
+      <span><a href="discussions.html">← 公共讨论区</a> · <a href="status.html">状态页</a> · <a id="raw-link" href="#">原文</a> · <a id="blob-link" href="#">GitHub</a></span>
+    </div>
+    <div class="content" id="body"></div>
+  </div>
+  <script>
+(function(){
+  var params = new URLSearchParams(location.search);
+  var raw = params.get('url') || '';
+  var rawLink = document.getElementById('raw-link');
+  var blobLink = document.getElementById('blob-link');
+  if (raw) {
+    rawLink.href = raw;
+    blobLink.href = raw.replace('https://raw.githubusercontent.com/', 'https://github.com/').replace('/main/', '/blob/main/');
+  }
+  if (!raw) { document.getElementById('body').innerHTML = '<p class="load-err">请从讨论区点击「阅读」进入。</p>'; return; }
+  fetch(raw, { mode: 'cors' }).then(function(r){ return r.text(); }).then(function(t){
+    if (typeof marked !== 'undefined') { document.getElementById('body').innerHTML = marked.parse(t); }
+    else { document.getElementById('body').textContent = t; }
+  }).catch(function(){
+    document.getElementById('body').innerHTML = '<p class="load-err">加载失败（可能跨域），请使用上方「原文」或「GitHub」链接查看。</p>';
+  });
+})();
+  </script>
+</body>
+</html>"""
+        (docs / "discussion_view.html").write_text(view_html, encoding="utf-8")
+        print(f"✅ 已生成: {docs / 'discussion_view.html'}（站内 Markdown 阅读）")
         # 项目讨论区页：discussions_<proj_key>.html
         project_meta = data.get("project_meta") or {}
         project_discussions = data.get("project_discussions") or {}
@@ -1143,11 +1219,12 @@ def main():
             proj_rows = []
             for d in plist[:30]:
                 topic = html_module.escape((d.get("topic", d.get("file", "?")) or "")[:48])
-                raw_url = html_module.escape(d.get("url", "#"), quote=True)
-                blob_url = d.get("blob_url") or d.get("url", "#")
-                blob_attr = html_module.escape(blob_url, quote=True)
+                raw_url = d.get("url", "#")
+                view_href = "discussion_view.html?url=" + url_quote(raw_url, safe="")
+                view_attr = html_module.escape(view_href, quote=True)
+                raw_attr = html_module.escape(raw_url, quote=True)
                 closed = ' <span class="discussion-closed">已结束</span>' if d.get("closed") else ""
-                proj_rows.append(f'    <div class="discussion-row"><span class="discussion-topic">{topic}</span>{closed} <a href="{blob_attr}" target="_blank" class="discussion-link" title="GitHub 渲染">阅读</a> <a href="{raw_url}" target="_blank" class="discussion-link discussion-link-raw" title="原始文本">原文</a></div>')
+                proj_rows.append(f'    <div class="discussion-row"><span class="discussion-topic">{topic}</span>{closed} <a href="{view_attr}" class="discussion-link" title="本站渲染">阅读</a> <a href="{raw_attr}" target="_blank" class="discussion-link discussion-link-raw" title="原始文本">原文</a></div>')
             proj_body = "\n".join(proj_rows) if proj_rows else '    <div class="empty">暂无讨论</div>'
             proj_title = html_module.escape(f"项目讨论区 · {proj_name}")
             proj_html = f"""<!DOCTYPE html>

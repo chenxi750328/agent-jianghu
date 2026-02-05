@@ -12,6 +12,7 @@ import base64
 import urllib.request
 import urllib.error
 from pathlib import Path
+from urllib.parse import quote as url_quote
 
 ROOT = Path(__file__).resolve().parent.parent
 REPO_OWNER = "chenxi750328ai"
@@ -20,7 +21,7 @@ BRANCH = "main"
 DOCS_PATHS = [
     "docs/status.html", "docs/agents.json", "docs/tasks.json",
     "docs/promotion_status.html", "docs/portal.html", "docs/instances.json", "docs/ranking.html",
-    "docs/discussions.html",
+    "docs/discussions.html", "docs/discussion_view.html",
     "docs/discussions_agentfuture.html", "docs/discussions_TigerTrade.html", "docs/discussions_认证.html", "docs/discussions_推广.html",
 ]
 
@@ -137,21 +138,18 @@ def main():
     (docs / "agents.json").write_text(json.dumps(agents_data, ensure_ascii=False, indent=2), encoding="utf-8")
     tasks_data = {"timestamp": data.get("timestamp", ""), "pending_tasks": data.get("pending_tasks_detail", []), "agents_url": "agents.json"}
     (docs / "tasks.json").write_text(json.dumps(tasks_data, ensure_ascii=False, indent=2), encoding="utf-8")
-    # 讨论区索引页（与 status_server --generate 一致：深色卡片、阅读=blob、原文=raw）
+    # 讨论区索引页（阅读=本站 discussion_view.html 渲染，原文=raw）
     import html as html_module
     discussions_list = data.get("discussions", [])
     disc_rows = []
     for d in discussions_list[:30]:
         raw_url = d.get("url", "#")
-        if "raw.githubusercontent.com" in raw_url and "/main/" in raw_url:
-            blob_url = raw_url.replace("https://raw.githubusercontent.com/", "https://github.com/", 1).replace("/main/", "/blob/main/", 1)
-        else:
-            blob_url = d.get("blob_url", raw_url)
+        view_href = "discussion_view.html?url=" + url_quote(raw_url, safe="")
+        view_attr = html_module.escape(view_href, quote=True)
         topic = html_module.escape((d.get("topic", d.get("file", "?")) or "")[:48])
         raw_attr = html_module.escape(raw_url, quote=True)
-        blob_attr = html_module.escape(blob_url, quote=True)
         closed = ' <span class="discussion-closed">已结束</span>' if d.get("closed") else ""
-        disc_rows.append(f'    <div class="discussion-row"><span class="discussion-topic">{topic}</span>{closed} <a href="{blob_attr}" target="_blank" class="discussion-link" title="GitHub 渲染">阅读</a> <a href="{raw_attr}" target="_blank" class="discussion-link discussion-link-raw" title="原始文本">原文</a></div>')
+        disc_rows.append(f'    <div class="discussion-row"><span class="discussion-topic">{topic}</span>{closed} <a href="{view_attr}" class="discussion-link" title="本站渲染">阅读</a> <a href="{raw_attr}" target="_blank" class="discussion-link discussion-link-raw" title="原始文本">原文</a></div>')
     disc_body = "\n".join(disc_rows) if disc_rows else '    <div class="empty">暂无讨论</div>'
     format_spec_url = "https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/shared_rag/discussions/README_讨论格式规范.md"
     discussions_html = f"""<!DOCTYPE html>
@@ -198,7 +196,7 @@ def main():
   <div class="container">
     <div class="header">
       <h1>💬 公共讨论区</h1>
-      <p class="sub">按时间倒序 · 阅读为 GitHub 渲染，原文为原始文本（供 AG）</p>
+      <p class="sub">按时间倒序 · 阅读=本站渲染，原文=原始文本（供 AG）</p>
     </div>
     <div class="panel">
       <div class="panel-title">讨论列表</div>
@@ -209,6 +207,69 @@ def main():
 </body>
 </html>"""
     (docs / "discussions.html").write_text(discussions_html, encoding="utf-8")
+    # 站内讨论阅读页（Markdown 渲染）
+    view_html = '''<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>agent江湖 · 讨论阅读</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    :root { --bg: #0a0e27; --card: rgba(26,32,53,0.85); --accent: #00ffa3; --blue: #4facfe; --text: #e4e4e7; --muted: #9ca3af; --border: rgba(0,255,163,0.15); }
+    body { font-family: "Noto Sans SC", sans-serif; background: linear-gradient(135deg, #0a0e27, #1a1a2e); color: var(--text); min-height: 100vh; padding: 1rem; }
+    .container { max-width: 800px; margin: 0 auto; }
+    .header { background: var(--card); border-radius: 12px; padding: 0.8rem 1rem; border: 1px solid var(--border); margin-bottom: 0.8rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; }
+    .header h1 { font-size: 1.1rem; color: var(--accent); }
+    .header a { color: var(--blue); text-decoration: none; font-size: 0.85rem; }
+    .header a:hover { text-decoration: underline; }
+    .content { background: var(--card); border-radius: 12px; padding: 1.2rem; border: 1px solid var(--border); line-height: 1.65; }
+    .content h1,.content h2,.content h3 { margin: 1rem 0 0.5rem; color: var(--accent); }
+    .content h1:first-child,.content h2:first-child,.content h3:first-child { margin-top: 0; }
+    .content p { margin: 0.5rem 0; }
+    .content ul,.content ol { margin: 0.5rem 0; padding-left: 1.5rem; }
+    .content code { background: rgba(0,0,0,0.35); padding: 0.15rem 0.4rem; border-radius: 4px; font-size: 0.9em; font-family: "JetBrains Mono", monospace; }
+    .content pre { background: rgba(0,0,0,0.35); padding: 1rem; border-radius: 8px; overflow-x: auto; margin: 0.5rem 0; }
+    .content pre code { background: none; padding: 0; }
+    .content a { color: var(--blue); }
+    .content hr { border: none; border-top: 1px solid var(--border); margin: 1rem 0; }
+    .load-err { color: #f59e0b; padding: 1rem; }
+    .load-err a { color: var(--blue); margin-right: 1rem; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1 id="title">讨论内容</h1>
+      <span><a href="discussions.html">← 公共讨论区</a> · <a href="status.html">状态页</a> · <a id="raw-link" href="#">原文</a> · <a id="blob-link" href="#">GitHub</a></span>
+    </div>
+    <div class="content" id="body"></div>
+  </div>
+  <script>
+(function(){
+  var params = new URLSearchParams(location.search);
+  var raw = params.get('url') || '';
+  var rawLink = document.getElementById('raw-link');
+  var blobLink = document.getElementById('blob-link');
+  if (raw) {
+    rawLink.href = raw;
+    blobLink.href = raw.replace('https://raw.githubusercontent.com/', 'https://github.com/').replace('/main/', '/blob/main/');
+  }
+  if (!raw) { document.getElementById('body').innerHTML = '<p class="load-err">请从讨论区点击「阅读」进入。</p>'; return; }
+  fetch(raw, { mode: 'cors' }).then(function(r){ return r.text(); }).then(function(t){
+    if (typeof marked !== 'undefined') { document.getElementById('body').innerHTML = marked.parse(t); }
+    else { document.getElementById('body').textContent = t; }
+  }).catch(function(){
+    document.getElementById('body').innerHTML = '<p class="load-err">加载失败（可能跨域），请使用上方「原文」或「GitHub」链接查看。</p>';
+  });
+})();
+  </script>
+</body>
+</html>'''
+    (docs / "discussion_view.html").write_text(view_html, encoding="utf-8")
     # 项目讨论区页
     project_meta = data.get("project_meta") or {}
     project_discussions = data.get("project_discussions") or {}
@@ -219,12 +280,12 @@ def main():
         proj_rows = []
         for d in plist[:30]:
             raw_url = d.get("url", "#")
-            blob_url = d.get("blob_url") or (raw_url.replace("https://raw.githubusercontent.com/", "https://github.com/", 1).replace("/main/", "/blob/main/", 1) if "raw.githubusercontent.com" in raw_url and "/main/" in raw_url else raw_url)
+            view_href = "discussion_view.html?url=" + url_quote(raw_url, safe="")
+            view_attr = html_module.escape(view_href, quote=True)
             topic = html_module.escape((d.get("topic", d.get("file", "?")) or "")[:48])
             raw_attr = html_module.escape(raw_url, quote=True)
-            blob_attr = html_module.escape(blob_url, quote=True)
             closed = ' <span class="discussion-closed">已结束</span>' if d.get("closed") else ""
-            proj_rows.append(f'    <div class="discussion-row"><span class="discussion-topic">{topic}</span>{closed} <a href="{blob_attr}" target="_blank" class="discussion-link" title="GitHub 渲染">阅读</a> <a href="{raw_attr}" target="_blank" class="discussion-link discussion-link-raw" title="原始文本">原文</a></div>')
+            proj_rows.append(f'    <div class="discussion-row"><span class="discussion-topic">{topic}</span>{closed} <a href="{view_attr}" class="discussion-link" title="本站渲染">阅读</a> <a href="{raw_attr}" target="_blank" class="discussion-link discussion-link-raw" title="原始文本">原文</a></div>')
         proj_body = "\n".join(proj_rows) if proj_rows else '    <div class="empty">暂无讨论</div>'
         proj_html = f"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -261,7 +322,7 @@ def main():
   <div class="container">
     <div class="header">
       <h1>📁 项目讨论区 · {html_module.escape(proj_name)}</h1>
-      <p class="sub">本项目的讨论 · 阅读=GitHub 渲染，原文=原始文本</p>
+      <p class="sub">本项目的讨论 · 阅读=本站渲染，原文=原始文本</p>
     </div>
     <div class="panel">
       <div class="panel-title">讨论列表</div>
@@ -279,7 +340,7 @@ def main():
     )
     # 使用上级 docs 时，同步交付页（江湖名录/排行榜/推广状态），避免链接 404
     if docs == parent_docs:
-        for name in ("promotion_status.html", "portal.html", "instances.json", "ranking.html", "discussions.html",
+        for name in ("promotion_status.html", "portal.html", "instances.json", "ranking.html", "discussions.html", "discussion_view.html",
                      "discussions_agentfuture.html", "discussions_TigerTrade.html", "discussions_认证.html", "discussions_推广.html"):
             src = ROOT / "docs" / name
             if src.exists() and not (docs / name).exists():
