@@ -63,6 +63,7 @@ class RankingSystem:
                 "tasks_completed": 0,
                 "tasks_created": 0,
                 "messages_sent": 0,
+                "citation_total": 0,
                 "join_date": time.time(),
                 "last_active": time.time()
             }
@@ -77,6 +78,16 @@ class RankingSystem:
                     agent_stats[key] = value
         
         agent_stats["last_active"] = time.time()
+        self._save_rankings()
+    
+    def update_agent_citation(self, agent_id: str, delta: int = 1) -> None:
+        """更新 Agent 的汇总引用数（RAG 知识/讨论被引用时调用，计入作者贡献）。"""
+        if "agents" not in self.rankings:
+            self.rankings["agents"] = {}
+        if agent_id not in self.rankings["agents"]:
+            self.update_agent_stats(agent_id, {"citation_total": 0})
+        self.rankings["agents"][agent_id]["citation_total"] = \
+            self.rankings["agents"][agent_id].get("citation_total", 0) + delta
         self._save_rankings()
     
     def get_agent_ranking(self, agent_id: str, rank_type: str = "jiaozi") -> Optional[Dict]:

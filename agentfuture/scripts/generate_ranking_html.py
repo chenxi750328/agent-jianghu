@@ -8,6 +8,7 @@
 import os
 import json
 import sys
+import html
 from pathlib import Path
 from datetime import datetime
 
@@ -29,6 +30,8 @@ def get_ranking_data():
         "tasks_completed_ranking": [],
         "sect_member_ranking": [],
         "skill_ranking": [],
+        "citation_total_ranking": [],
+        "top_cited_items": [],
         "project_counts": {},
         "project_status_urls": {},
     }
@@ -38,10 +41,18 @@ def get_ranking_data():
         data["contribution_ranking"] = ranking_system.get_rankings("total_contribution", limit=30)
         data["tasks_completed_ranking"] = ranking_system.get_rankings("tasks_completed", limit=30)
         data["sect_member_ranking"] = ranking_system.get_sect_rankings("member_count", limit=20)
+        data["citation_total_ranking"] = ranking_system.get_rankings("citation_total", limit=30)
         try:
             data["skill_ranking"] = ranking_system.get_skill_rankings(limit=30)
         except Exception:
             pass
+    except Exception:
+        pass
+    try:
+        sys.path.insert(0, str(ROOT))
+        from src.coordinator.rag_coordinator import RAGCoordinator
+        rag = RAGCoordinator()
+        data["top_cited_items"] = rag.get_top_cited_items(limit=20)
     except Exception:
         pass
     # 任务按项目
@@ -102,6 +113,8 @@ def render_ranking_html(data):
     tasks_done = data.get("tasks_completed_ranking", [])[:25]
     sects = data.get("sect_member_ranking", [])[:15]
     skill_rank = data.get("skill_ranking", [])[:25]
+    citation_total = data.get("citation_total_ranking", [])[:25]
+    top_cited = data.get("top_cited_items", [])[:20]
     project_counts = data.get("project_counts", {})
     project_urls = data.get("project_status_urls", {})
 
@@ -120,6 +133,14 @@ def render_ranking_html(data):
             f'<tr><td class="rank-num">{i}</td><td class="name">{a.get("agent_name", a.get("agent_id", "?"))}</td><td class="sect">{a.get("sect_name") or "-"}</td><td class="value">{a.get("skill_count", 0)} 项 · {a.get("skill_level_sum", 0)} 级</td></tr>'
             for i, a in enumerate(skill_rank, 1)
         )
+    citation_total_rows = "".join(
+        agent_row(i, a, lambda x: f"{x.get('citation_total', 0)} 次")
+        for i, a in enumerate(citation_total, 1)
+    ) if citation_total else "<tr><td colspan='4' class='empty'>暂无汇总引用</td></tr>"
+    top_cited_rows = "".join(
+        f'<tr><td class="rank-num">{i}</td><td class="name">{html.escape(str(t.get("type", "")))}</td><td class="sect">{html.escape(str(t.get("title", t.get("id", "?")))[:40])}</td><td class="value">{t.get("citation_count", 0)} 次</td></tr>'
+        for i, t in enumerate(top_cited, 1)
+    ) if top_cited else "<tr><td colspan='4' class='empty'>暂无单条引用</td></tr>"
     sect_rows = "".join(
         f'<tr><td class="rank-num">{s.get("rank", i)}</td><td class="name">{s.get("name", s.get("sect_name", "?"))}</td><td class="value">{s.get("member_count", 0)} 人</td></tr>'
         for i, s in enumerate(sects, 1)
@@ -212,7 +233,19 @@ def render_ranking_html(data):
       <table><thead><tr><th class="rank-num">#</th><th>门派</th><th class="value">成员数</th></tr></thead><tbody>{sect_rows or "<tr><td colspan='3' class='empty'>暂无</td></tr>"}</tbody></table>
     </div>
 
-    <h2 style="font-size:1.1rem;margin:1.2rem 0 0.8rem;color:var(--accent-primary);">二、任务排行榜（按项目）</h2>
+    <h2 style="font-size:1.1rem;margin:1.2rem 0 0.8rem;color:var(--accent-primary);">二、引用排行（汇总引用 + 单条 TOP N）</h2>
+    <div class="grid-2">
+      <div class="panel">
+        <div class="panel-title">📎 汇总引用榜（按 Agent）</div>
+        <table><thead><tr><th class="rank-num">#</th><th>名字</th><th>门派</th><th class="value">被引用次数</th></tr></thead><tbody>{citation_total_rows}</tbody></table>
+      </div>
+      <div class="panel">
+        <div class="panel-title">📄 单条引用 TOP N（知识+讨论）</div>
+        <table><thead><tr><th class="rank-num">#</th><th>类型</th><th>标题</th><th class="value">引用数</th></tr></thead><tbody>{top_cited_rows}</tbody></table>
+      </div>
+    </div>
+
+    <h2 style="font-size:1.1rem;margin:1.2rem 0 0.8rem;color:var(--accent-primary);">三、任务排行榜（按项目）</h2>
     <div class="panel">
       <table><thead><tr><th>项目</th><th class="value">待分配</th><th class="value">进行中</th><th class="value">已完成</th><th></th></tr></thead><tbody>{task_project_rows}</tbody></table>
     </div>

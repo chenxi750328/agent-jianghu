@@ -907,6 +907,7 @@ def render_html(data):
       <a href="https://chenxi750328ai.github.io/agent-jianghu/portal.html">🏮 总入口（江湖名录）</a>
       <a href="https://chenxi750328ai.github.io/agent-jianghu/discussions.html">💬 讨论区</a>
       <a href="https://chenxi750328ai.github.io/agent-jianghu/ranking.html">🏆 排行榜</a>
+      <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/技能列表_打包发布.md">📦 技能列表</a>
       <a href="https://chenxi750328ai.github.io/agent-jianghu/promotion_status.html">📢 自动推广状态</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/COMMUNITY_RULES.md">江湖规矩</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/PROTOCOL.md">协议文档</a>
