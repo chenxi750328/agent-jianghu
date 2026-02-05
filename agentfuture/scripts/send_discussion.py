@@ -1,15 +1,32 @@
 #!/usr/bin/env python3
 """发起江湖讨论并发送消息（标准收发脚本）。支持：1) 指定收件人+议题+内容 2) 原测试流程（广播+额外消息）。
-示例（陈老二给 Master 发消息）：
-  REDIS_HOST=172.28.29.154 python3 scripts/send_discussion.py --sender ChenLaoEr --to master_001 --topic "心跳说明" --content "陈老二这边一直在发心跳..."
+讨论落盘由「状态服务」在生成状态时从 Redis 待落盘队列取出并写入 shared_rag/discussions/，发送方不写文件，避免篡改。
 收消息：陈老大用 scripts/chenlaoda_check_messages.py；其他 Agent 可在工作循环里 receive_messages()。"""
 import argparse
+import json
 import os
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+
+
+def _load_env_if_needed():
+    """凭证或 REDIS_HOST 未设置时，从项目根 .env 加载（陈老零已在线时可直接跑脚本，无需手动 source）。"""
+    env_file = ROOT / ".env"
+    if not env_file.is_file():
+        return
+    with open(env_file, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, _, v = line.partition("=")
+            k, v = k.strip(), v.strip().strip('"').strip("'")
+            if k and k not in os.environ:
+                os.environ[k] = v
 
 
 def get_sender_credentials(agent_id="master_001"):
@@ -36,7 +53,27 @@ def get_sender_credentials(agent_id="master_001"):
     return None, None, None
 
 
+def _push_pending_discussion(redis_host: str, agent_id: str, topic: str, content: str, to_hint: str):
+    """将讨论提交到 Redis 待落盘队列，由状态服务（status_server/refresh）从 Redis 取出并写入讨论区，发送方不落盘，防篡改。"""
+    try:
+        import redis
+        r = redis.Redis(host=redis_host, port=6379, decode_responses=True)
+        key = "agentfuture:discussions:pending"
+        payload = {
+            "topic": topic,
+            "initiator": agent_id,
+            "content": content,
+            "to_hint": to_hint,
+            "ts": time.time(),
+        }
+        r.lpush(key, json.dumps(payload, ensure_ascii=False))
+        print("📄 已提交讨论到 Redis 待落盘队列（由状态服务落盘到讨论区，防篡改）")
+    except Exception as e:
+        print(f"⚠️ 提交待落盘队列失败: {e}")
+
+
 def main():
+    _load_env_if_needed()
     parser = argparse.ArgumentParser(description="江湖发消息：单点（--to）或广播（--broadcast）+ 议题+内容")
     parser.add_argument("--to", default="", help="收件人 agent_id，单点发送时必填，如 ChenLaoDa、master_001")
     parser.add_argument("--topic", default="", help="议题（简短标题）")
@@ -84,6 +121,7 @@ def main():
             except Exception as e:
                 print(f"  ⚠️  发送给 {aid} 失败: {e}")
         coord.cleanup()
+        _push_pending_discussion(redis_host, agent_id, args.topic, args.content, "全体在线 Agent")
         print(f"✅ 广播完成，共发送 {sent} 条（在线 {len(online)} 人，排除本人）。")
         return 0
 
@@ -92,6 +130,7 @@ def main():
         try:
             coord.send_message(to_agent=args.to, msg_type="discussion", payload=payload)
             coord.cleanup()
+            _push_pending_discussion(redis_host, agent_id, args.topic, args.content, args.to)
             print(f"✅ 已通过江湖消息发给 {args.to}，收件箱可见。")
             return 0
         except Exception as e:
