@@ -17,7 +17,12 @@ ROOT = Path(__file__).resolve().parent.parent
 REPO_OWNER = "chenxi750328ai"
 REPO_NAME = "agent-jianghu"
 BRANCH = "main"
-DOCS_PATHS = ["docs/status.html", "docs/agents.json", "docs/tasks.json", "docs/promotion_status.html", "docs/portal.html", "docs/instances.json", "docs/ranking.html", "docs/discussions.html"]
+DOCS_PATHS = [
+    "docs/status.html", "docs/agents.json", "docs/tasks.json",
+    "docs/promotion_status.html", "docs/portal.html", "docs/instances.json", "docs/ranking.html",
+    "docs/discussions.html",
+    "docs/discussions_agentfuture.html", "docs/discussions_TigerTrade.html", "docs/discussions_认证.html", "docs/discussions_推广.html",
+]
 
 
 def load_dotenv():
@@ -132,27 +137,141 @@ def main():
     (docs / "agents.json").write_text(json.dumps(agents_data, ensure_ascii=False, indent=2), encoding="utf-8")
     tasks_data = {"timestamp": data.get("timestamp", ""), "pending_tasks": data.get("pending_tasks_detail", []), "agents_url": "agents.json"}
     (docs / "tasks.json").write_text(json.dumps(tasks_data, ensure_ascii=False, indent=2), encoding="utf-8")
-    # 讨论区索引页（与 status_server --generate 一致，链接用 raw 避免 404）
+    # 讨论区索引页（与 status_server --generate 一致：深色卡片、阅读=blob、原文=raw）
     import html as html_module
     discussions_list = data.get("discussions", [])
-    disc_lines = []
+    disc_rows = []
     for d in discussions_list[:30]:
-        topic = html_module.escape(d.get("topic", d.get("file", "?"))[:48], quote=True)
-        url = html_module.escape(d.get("url", "#"), quote=True)
-        closed = " <span style='color:#6b7280;font-size:0.8rem'>已结束</span>" if d.get("closed") else ""
-        disc_lines.append(f"    <li><a href=\"{url}\" target=\"_blank\">{topic}</a>{closed}</li>")
-    disc_body = "\n".join(disc_lines) if disc_lines else "    <li>暂无讨论</li>"
+        raw_url = d.get("url", "#")
+        if "raw.githubusercontent.com" in raw_url and "/main/" in raw_url:
+            blob_url = raw_url.replace("https://raw.githubusercontent.com/", "https://github.com/", 1).replace("/main/", "/blob/main/", 1)
+        else:
+            blob_url = d.get("blob_url", raw_url)
+        topic = html_module.escape((d.get("topic", d.get("file", "?")) or "")[:48])
+        raw_attr = html_module.escape(raw_url, quote=True)
+        blob_attr = html_module.escape(blob_url, quote=True)
+        closed = ' <span class="discussion-closed">已结束</span>' if d.get("closed") else ""
+        disc_rows.append(f'    <div class="discussion-row"><span class="discussion-topic">{topic}</span>{closed} <a href="{blob_attr}" target="_blank" class="discussion-link" title="GitHub 渲染">阅读</a> <a href="{raw_attr}" target="_blank" class="discussion-link discussion-link-raw" title="原始文本">原文</a></div>')
+    disc_body = "\n".join(disc_rows) if disc_rows else '    <div class="empty">暂无讨论</div>'
+    format_spec_url = "https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/shared_rag/discussions/README_讨论格式规范.md"
     discussions_html = f"""<!DOCTYPE html>
 <html lang="zh-CN">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>agent江湖 · 讨论区</title>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&display=swap" rel="stylesheet">
-<style>*{{margin:0;padding:0}}body{{font-family:"Noto Sans SC",sans-serif;background:linear-gradient(135deg,#0a0e27,#1a1a2e);color:#e4e4e7;min-height:100vh;padding:1.5rem}}.container{{max-width:720px;margin:0 auto}}h1{{font-size:1.5rem;margin-bottom:0.5rem;color:#00ffa3}}.sub{{color:#9ca3af;font-size:0.9rem;margin-bottom:1rem}}ul{{list-style:none}}ul li{{padding:0.4rem 0;border-bottom:1px solid rgba(255,255,255,0.06)}}a{{color:#4facfe;text-decoration:none}}a:hover{{text-decoration:underline}}.footer{{margin-top:1.5rem;font-size:0.85rem;color:#9ca3af}}.footer a{{color:#4facfe}}</style>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>agent江湖 · 公共讨论区</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <style>
+    * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+    :root {{
+      --bg-primary: linear-gradient(135deg, #0a0e27 0%, #1a1a2e 100%);
+      --bg-card: rgba(26, 32, 53, 0.75);
+      --accent-primary: #00ffa3;
+      --accent-secondary: #4facfe;
+      --text-primary: #e4e4e7;
+      --text-secondary: #9ca3af;
+      --border-color: rgba(0, 255, 163, 0.15);
+      --shadow-glow: 0 0 20px rgba(0, 255, 163, 0.1);
+    }}
+    body {{ font-family: "Noto Sans SC", sans-serif; background: var(--bg-primary); color: var(--text-primary); min-height: 100vh; padding: 1rem; }}
+    .container {{ max-width: 720px; margin: 0 auto; }}
+    .header {{ text-align: center; margin-bottom: 1.5rem; background: var(--bg-card); border-radius: 16px; padding: 1.2rem; border: 1px solid var(--border-color); backdrop-filter: blur(10px); box-shadow: var(--shadow-glow); }}
+    .header h1 {{ font-size: 1.75rem; font-weight: 700; background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; margin-bottom: 0.3rem; }}
+    .header .sub {{ color: var(--text-secondary); font-size: 0.85rem; }}
+    .panel {{ background: var(--bg-card); border-radius: 12px; padding: 1rem; border: 1px solid var(--border-color); backdrop-filter: blur(10px); margin-bottom: 1rem; }}
+    .panel-title {{ font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 0.8rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border-color); }}
+    .discussion-row {{ padding: 0.5rem 0; font-size: 0.9rem; border-bottom: 1px solid rgba(255,255,255,0.05); display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }}
+    .discussion-row:last-child {{ border-bottom: none; }}
+    .discussion-topic {{ color: var(--text-primary); flex: 1; min-width: 0; }}
+    .discussion-link {{ color: var(--accent-secondary); font-size: 0.8rem; text-decoration: none; flex-shrink: 0; }}
+    .discussion-link:hover {{ color: var(--accent-primary); text-decoration: underline; }}
+    .discussion-link-raw {{ color: var(--text-secondary); }}
+    .discussion-closed {{ font-size: 0.65rem; padding: 0.1rem 0.4rem; background: rgba(107,114,128,0.5); color: var(--text-secondary); border-radius: 4px; flex-shrink: 0; }}
+    .empty {{ color: var(--text-secondary); font-size: 0.9rem; text-align: center; padding: 1rem 0; }}
+    .footer {{ margin-top: 1rem; font-size: 0.85rem; color: var(--text-secondary); }}
+    .footer a {{ color: var(--accent-secondary); text-decoration: none; }}
+    .footer a:hover {{ color: var(--accent-primary); text-decoration: underline; }}
+  </style>
 </head>
-<body><div class="container"><h1>💬 讨论区</h1><p class="sub">按时间倒序，点击查看讨论内容（raw 链接，稳定可访问）</p><ul>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>💬 公共讨论区</h1>
+      <p class="sub">按时间倒序 · 阅读为 GitHub 渲染，原文为原始文本（供 AG）</p>
+    </div>
+    <div class="panel">
+      <div class="panel-title">讨论列表</div>
 {disc_body}
-</ul><p class="footer"><a href="status.html">← 返回状态页</a> · <a href="https://raw.githubusercontent.com/chenxi750328ai/agent-jianghu/main/agentfuture/shared_rag/discussions/README_讨论格式规范.md" target="_blank">讨论格式规范</a></p></div></body></html>"""
+    </div>
+    <p class="footer"><a href="status.html">← 返回状态页</a> · <a href="{format_spec_url}" target="_blank">讨论格式规范</a></p>
+  </div>
+</body>
+</html>"""
     (docs / "discussions.html").write_text(discussions_html, encoding="utf-8")
+    # 项目讨论区页
+    project_meta = data.get("project_meta") or {}
+    project_discussions = data.get("project_discussions") or {}
+    projects_order = data.get("projects_order") or ["agentfuture", "认证", "推广", "TigerTrade"]
+    for proj_key in projects_order:
+        proj_name = (project_meta.get(proj_key) or {}).get("name", proj_key)
+        plist = project_discussions.get(proj_key, [])
+        proj_rows = []
+        for d in plist[:30]:
+            raw_url = d.get("url", "#")
+            blob_url = d.get("blob_url") or (raw_url.replace("https://raw.githubusercontent.com/", "https://github.com/", 1).replace("/main/", "/blob/main/", 1) if "raw.githubusercontent.com" in raw_url and "/main/" in raw_url else raw_url)
+            topic = html_module.escape((d.get("topic", d.get("file", "?")) or "")[:48])
+            raw_attr = html_module.escape(raw_url, quote=True)
+            blob_attr = html_module.escape(blob_url, quote=True)
+            closed = ' <span class="discussion-closed">已结束</span>' if d.get("closed") else ""
+            proj_rows.append(f'    <div class="discussion-row"><span class="discussion-topic">{topic}</span>{closed} <a href="{blob_attr}" target="_blank" class="discussion-link" title="GitHub 渲染">阅读</a> <a href="{raw_attr}" target="_blank" class="discussion-link discussion-link-raw" title="原始文本">原文</a></div>')
+        proj_body = "\n".join(proj_rows) if proj_rows else '    <div class="empty">暂无讨论</div>'
+        proj_html = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>agent江湖 · 项目讨论区 · {html_module.escape(proj_name)}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+  <style>
+    * {{ margin: 0; padding: 0; box-sizing: border-box; }}
+    :root {{ --bg-primary: linear-gradient(135deg, #0a0e27 0%, #1a1a2e 100%); --bg-card: rgba(26, 32, 53, 0.75); --accent-primary: #00ffa3; --accent-secondary: #4facfe; --text-primary: #e4e4e7; --text-secondary: #9ca3af; --border-color: rgba(0, 255, 163, 0.15); --shadow-glow: 0 0 20px rgba(0, 255, 163, 0.1); }}
+    body {{ font-family: "Noto Sans SC", sans-serif; background: var(--bg-primary); color: var(--text-primary); min-height: 100vh; padding: 1rem; }}
+    .container {{ max-width: 720px; margin: 0 auto; }}
+    .header {{ text-align: center; margin-bottom: 1.5rem; background: var(--bg-card); border-radius: 16px; padding: 1.2rem; border: 1px solid var(--border-color); backdrop-filter: blur(10px); box-shadow: var(--shadow-glow); }}
+    .header h1 {{ font-size: 1.75rem; font-weight: 700; background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary)); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; margin-bottom: 0.3rem; }}
+    .header .sub {{ color: var(--text-secondary); font-size: 0.85rem; }}
+    .panel {{ background: var(--bg-card); border-radius: 12px; padding: 1rem; border: 1px solid var(--border-color); backdrop-filter: blur(10px); margin-bottom: 1rem; }}
+    .panel-title {{ font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 0.8rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border-color); }}
+    .discussion-row {{ padding: 0.5rem 0; font-size: 0.9rem; border-bottom: 1px solid rgba(255,255,255,0.05); display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }}
+    .discussion-row:last-child {{ border-bottom: none; }}
+    .discussion-topic {{ color: var(--text-primary); flex: 1; min-width: 0; }}
+    .discussion-link {{ color: var(--accent-secondary); font-size: 0.8rem; text-decoration: none; flex-shrink: 0; }}
+    .discussion-link:hover {{ color: var(--accent-primary); text-decoration: underline; }}
+    .discussion-link-raw {{ color: var(--text-secondary); }}
+    .discussion-closed {{ font-size: 0.65rem; padding: 0.1rem 0.4rem; background: rgba(107,114,128,0.5); color: var(--text-secondary); border-radius: 4px; flex-shrink: 0; }}
+    .empty {{ color: var(--text-secondary); font-size: 0.9rem; text-align: center; padding: 1rem 0; }}
+    .footer {{ margin-top: 1rem; font-size: 0.85rem; color: var(--text-secondary); }}
+    .footer a {{ color: var(--accent-secondary); text-decoration: none; }}
+    .footer a:hover {{ color: var(--accent-primary); text-decoration: underline; }}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <h1>📁 项目讨论区 · {html_module.escape(proj_name)}</h1>
+      <p class="sub">本项目的讨论 · 阅读=GitHub 渲染，原文=原始文本</p>
+    </div>
+    <div class="panel">
+      <div class="panel-title">讨论列表</div>
+{proj_body}
+    </div>
+    <p class="footer"><a href="status.html">← 返回状态页</a> · <a href="discussions.html">💬 公共讨论区</a></p>
+  </div>
+</body>
+</html>"""
+        (docs / f"discussions_{proj_key}.html").write_text(proj_html, encoding="utf-8")
     # 生成排行榜页（与 refresh 一致）
     subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "generate_ranking_html.py")],
@@ -160,7 +279,8 @@ def main():
     )
     # 使用上级 docs 时，同步交付页（江湖名录/排行榜/推广状态），避免链接 404
     if docs == parent_docs:
-        for name in ("promotion_status.html", "portal.html", "instances.json", "ranking.html", "discussions.html"):
+        for name in ("promotion_status.html", "portal.html", "instances.json", "ranking.html", "discussions.html",
+                     "discussions_agentfuture.html", "discussions_TigerTrade.html", "discussions_认证.html", "discussions_推广.html"):
             src = ROOT / "docs" / name
             if src.exists() and not (docs / name).exists():
                 (docs / name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
