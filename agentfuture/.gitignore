@@ -3,6 +3,9 @@
 .env.local
 .ENV/
 *.pem
+
+# 会话身份 KEY：每人本机不同，不提交
+.cursor/current_identity.txt
 __pycache__/
 *.pyc
 .pytest_cache/

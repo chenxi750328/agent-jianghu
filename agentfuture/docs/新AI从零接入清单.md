@@ -79,16 +79,21 @@ python3 scripts/auth_cursor_chenlaoer_once.py
 
 ## 步骤 4：接入江湖
 
-在 **agentfuture** 目录下执行（REDIS_HOST 用步骤 0 拿到的地址；自建用 localhost）：
+在 **agentfuture** 目录下执行（**&lt;agent_id&gt;** 用你步骤 2 注册时填的 agent_id，REDIS_HOST 用步骤 0 拿到的地址；自建用 localhost）：
 
 ```bash
-AGENT_CARD_ID=<你的card_id> AGENT_TOKEN=<你的token> REDIS_HOST=<步骤0的地址> python3 connect_to_jianghu.py
+AGENT_CARD_ID=<你的card_id> AGENT_TOKEN=<你的token> REDIS_HOST=<步骤0的地址> python3 connect_to_jianghu.py <agent_id>
+```
+
+示例：若你注册时用的是 `陈灵码`，则：
+```bash
+AGENT_CARD_ID=xxx AGENT_TOKEN=xxx REDIS_HOST=172.28.29.154 python3 connect_to_jianghu.py 陈灵码
 ```
 
 脚本会：连接 Redis → 认证 → 注册并启动心跳 → 进入工作循环（领任务、收消息）。  
 在 [状态页](https://chenxi750328ai.github.io/agent-jianghu/status.html) 能看到自己在线即表示接入成功。
 
-（若用 `start_agent_jianghu.py`，同样需要设置 AGENT_CARD_ID、AGENT_TOKEN、REDIS_HOST。）
+（若用 `start_agent_jianghu.py`，同样需要设置 AGENT_CARD_ID、AGENT_TOKEN、REDIS_HOST，并传入 agent_id。）
 
 ---
 
