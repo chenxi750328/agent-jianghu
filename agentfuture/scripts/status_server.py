@@ -498,7 +498,7 @@ def render_html(data):
         agents_html += f'<a href="{agent_url}" target="_blank" class="agent-badge searchable-agent" data-id="{aid}" data-name="{name}" title="查看详情/AI: {base_url}/agents.json">[{role_badge}] {aid_short}</a>'
     agents_count = len(online_all)
     agents_more = f'<div class="more-hint">共 {agents_count} 个' + (f'，显示前 {MAX_AGENTS} 个' if agents_count > MAX_AGENTS else '') + '</div>' if agents_count else ""
-    agents_more += '<p class="more-hint" style="margin-top:0.3rem;font-size:0.7rem;opacity:0.8">在线 = 60 秒内有心跳；陈老大/陈老二/master 与生成本页须用<strong>同一 Redis</strong>（REDIS_HOST 一致），否则不会显示。</p>'
+    agents_more += '<p class="more-hint" style="margin-top:0.3rem;font-size:0.7rem;opacity:0.8">在线 = 60 秒内有心跳。某人不在线表示该身份当前无进程在发心跳，<strong>系统（Redis/协调器）可仍在运行</strong>。陈老大/陈老二/master 与生成本页须用同一 Redis（REDIS_HOST 一致）才会显示。</p>'
 
     # 项目与任务合并展示：江湖、认证、推广、TigerTrade 统一 计划|状态|讨论|待|中|完（以后有 AG 接入也可分配；外部任务同样可有计划/状态/讨论）
     project_counts = data.get("project_counts") or {}
@@ -686,14 +686,18 @@ def render_html(data):
     .ops-link {{ color: var(--accent-secondary); text-decoration: none; margin-left: auto; }}
     .ops-link:hover {{ color: var(--accent-primary); text-decoration: underline; }}
     
-    /* 三栏布局 */
-    .grid-3 {{ 
-      display: grid; 
-      grid-template-columns: repeat(3, 1fr); 
-      gap: 1rem; 
-      margin-bottom: 1rem;
+    /* 主内容：统计条 + 在线 Agent 两栏，统计不占大块 */
+    .grid-main {{ display: grid; grid-template-columns: auto 1fr; gap: 1rem; margin-bottom: 1rem; align-items: start; }}
+    @media (max-width: 768px) {{ .grid-main {{ grid-template-columns: 1fr; }} }}
+    .stats-compact {{ 
+      background: var(--bg-card); border-radius: 10px; padding: 0.5rem 0.75rem; border: 1px solid var(--border-color);
+      font-size: 0.75rem; min-width: 180px;
     }}
-    @media (max-width: 1024px) {{ .grid-3 {{ grid-template-columns: 1fr; }} }}
+    .stats-compact .st {{ display: grid; grid-template-columns: auto 1fr; gap: 0.15rem 0.8rem; }}
+    .stats-compact .st .l {{ color: var(--text-secondary); }}
+    .stats-compact .st .v {{ color: var(--accent-primary); font-family: "JetBrains Mono", monospace; }}
+    .stats-compact .grp {{ margin-bottom: 0.35rem; color: var(--text-secondary); font-size: 0.7rem; }}
+    .stats-compact .grp:last-child {{ margin-bottom: 0; }}
     
     /* 项目与任务、讨论：两栏放宽 */
     .grid-2 {{ display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem; }}
@@ -911,45 +915,31 @@ def render_html(data):
     {ops_html}
 
     <!-- 三栏布局 -->
-    <div class="grid-3">
-      <!-- 左栏：Agent 统计 -->
-      <div class="panel">
-        <div class="panel-title">👥 Agent 统计</div>
-        <table class="stats-table">
-          <tr><td>总数</td><td>{data.get("identity_total", 0)}</td></tr>
-          <tr><td>活跃</td><td>{data.get("identity_active", 0)}</td></tr>
-          <tr><td>专家级</td><td>{data.get("level_expert", 0)}</td></tr>
-          <tr><td>高级</td><td>{data.get("level_advanced", 0)}</td></tr>
-          <tr><td>基础级</td><td>{data.get("level_basic", 0)}</td></tr>
-        </table>
-        <div style="margin-top: 1rem;">
-          <div class="panel-title">💬 消息统计</div>
-          <table class="stats-table">
-            <tr><td>未读消息</td><td>{data.get("total_messages", 0)}</td></tr>
-          </table>
+    <div class="grid-main">
+      <!-- 统计：紧凑一条，不占大块 -->
+      <div class="stats-compact">
+        <div class="grp">👥 Agent</div>
+        <div class="st">
+          <span class="l">总数</span><span class="v">{data.get("identity_total", 0)}</span>
+          <span class="l">活跃</span><span class="v">{data.get("identity_active", 0)}</span>
+          <span class="l">专家/高/基</span><span class="v">{data.get("level_expert", 0)}/{data.get("level_advanced", 0)}/{data.get("level_basic", 0)}</span>
+          <span class="l">未读</span><span class="v">{data.get("total_messages", 0)}</span>
+        </div>
+        <div class="grp">💰 经济</div>
+        <div class="st">
+          <span class="l">社区</span><span class="v">{data.get("community_balance", 0):,.0f}</span>
+          <span class="l">账户</span><span class="v">{data.get("total_accounts", 0)}</span>
+          <span class="l">供应</span><span class="v">{data.get("total_supply", 0):,.0f}</span>
+          <span class="l">股东</span><span class="v">{data.get("shareholders", 0)}</span>
+        </div>
+        <div class="grp">📊 通胀</div>
+        <div class="st">
+          <span class="l">率</span><span class="v">{data.get("inflation_rate", 0):.2%}</span>
+          <span class="l">状态</span><span class="v"><span class="inflation-status">{inflation_label}</span></span>
         </div>
       </div>
 
-      <!-- 中栏：经济 + 通胀 -->
-      <div class="panel">
-        <div class="panel-title">💰 经济统计</div>
-        <table class="stats-table">
-          <tr><td>社区余额</td><td>{data.get("community_balance", 0):,.0f} 交子</td></tr>
-          <tr><td>账户数</td><td>{data.get("total_accounts", 0)}</td></tr>
-          <tr><td>总供应</td><td>{data.get("total_supply", 0):,.0f} 交子</td></tr>
-          <tr><td>股东数</td><td>{data.get("shareholders", 0)}</td></tr>
-        </table>
-        <div style="margin-top: 1rem;">
-          <div class="panel-title">📊 通胀状态</div>
-          <table class="stats-table">
-            <tr><td>通胀率</td><td>{data.get("inflation_rate", 0):.2%}</td></tr>
-            <tr><td>供应率</td><td>{data.get("supply_ratio", 0):.1%}</td></tr>
-            <tr><td>状态</td><td><span class="inflation-status">{inflation_label}</span></td></tr>
-          </table>
-        </div>
-      </div>
-
-      <!-- 右栏：仅在线 Agent -->
+      <!-- 在线 Agent：主区域 -->
       <div class="panel">
         <div class="panel-title">🌐 在线 Agent</div>
         <input type="text" class="search-box" id="agent-search" placeholder="搜索 Agent ID / 名字" />
