@@ -37,10 +37,11 @@ def get_sender_credentials(agent_id="master_001"):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="江湖发消息：指定收件人+议题+内容，或跑原测试流程")
-    parser.add_argument("--to", default="", help="收件人 agent_id，如 ChenLaoDa。不传则走原流程（广播+额外消息）")
+    parser = argparse.ArgumentParser(description="江湖发消息：单点（--to）或广播（--broadcast）+ 议题+内容")
+    parser.add_argument("--to", default="", help="收件人 agent_id，单点发送时必填，如 ChenLaoDa、master_001")
     parser.add_argument("--topic", default="", help="议题（简短标题）")
     parser.add_argument("--content", default="", help="正文内容")
+    parser.add_argument("--broadcast", action="store_true", help="广播：向当前所有在线 Agent 发送同一条讨论（需同时 --topic 与 --content）")
     parser.add_argument("--sender", default="master_001", help="发件人 agent_id，默认 master_001")
     args = parser.parse_args()
 
@@ -60,24 +61,44 @@ def main():
         identity_token=token,
     )
 
-    # 指定 --to + --topic + --content：只发一条讨论给该 agent
+    payload = {
+        "topic": args.topic,
+        "initiator": agent_id,
+        "content": args.content,
+        "tags": [],
+        "expires_at": None,
+    }
+
+    # 广播：--broadcast + --topic + --content，向所有在线 Agent 发送
+    if args.broadcast and args.topic and args.content:
+        online = coord.get_online_agents()
+        sent = 0
+        for a in online:
+            aid = a.get("agent_id")
+            if aid == agent_id:
+                continue
+            try:
+                coord.send_message(to_agent=aid, msg_type="discussion", payload=payload)
+                print(f"  ✅ 已发送给: {aid}")
+                sent += 1
+            except Exception as e:
+                print(f"  ⚠️  发送给 {aid} 失败: {e}")
+        coord.cleanup()
+        print(f"✅ 广播完成，共发送 {sent} 条（在线 {len(online)} 人，排除本人）。")
+        return 0
+
+    # 单点：--to + --topic + --content，只发一条给指定 agent
     if args.to and args.topic and args.content:
-        payload = {
-            "topic": args.topic,
-            "initiator": agent_id,
-            "content": args.content,
-            "tags": [],
-            "expires_at": None,
-        }
         try:
             coord.send_message(to_agent=args.to, msg_type="discussion", payload=payload)
+            coord.cleanup()
             print(f"✅ 已通过江湖消息发给 {args.to}，收件箱可见。")
             return 0
         except Exception as e:
             print(f"❌ 发送失败: {e}")
             return 1
 
-    # 原流程：广播讨论 + 额外消息
+    # 原流程：无有效参数时跑默认广播+额外消息（测试用）
     print(f"✅ 使用 {agent_id} 身份连接江湖")
     discussion = {
         "topic": "江湖发展规划：下一步重点方向",
