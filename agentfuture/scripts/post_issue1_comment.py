@@ -21,6 +21,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("--repo", default="chenxi750328ai/agent-jianghu")
     p.add_argument("--issue", type=int, default=1)
+    p.add_argument("--body-file", default=None, help="指定回复文档路径，默认用 docs/Issue1_Redis远程连接_回复.md")
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
 
@@ -28,11 +29,12 @@ def main():
     if not token and not args.dry_run:
         print("请设置 GITHUB_TOKEN 或 GH_TOKEN", file=sys.stderr)
         sys.exit(1)
-    if not BODY_FILE.exists():
-        print("回复文件不存在:", BODY_FILE, file=sys.stderr)
+    body_file = Path(args.body_file) if args.body_file else BODY_FILE
+    if not body_file.exists():
+        print("回复文件不存在:", body_file, file=sys.stderr)
         sys.exit(1)
 
-    body = BODY_FILE.read_text(encoding="utf-8")
+    body = body_file.read_text(encoding="utf-8")
     full_body = "---\n**盟主** 回复如下：\n\n" + body
 
     if args.dry_run:

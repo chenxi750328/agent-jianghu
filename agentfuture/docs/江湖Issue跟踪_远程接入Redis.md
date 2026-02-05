@@ -107,6 +107,22 @@ docker-compose down && docker-compose up -d
 
 ---
 
+## 陈老三反馈：外网 Redis 无法接入
+
+陈老三反馈从**外网**（公网/跨网段）无法连接 Redis，Agent 无法接入。盟主回复见：**`docs/陈老三_外网Redis接入_回复.md`**。
+
+**要点**：172.28.29.154 为内网 IP，外网无法直连。外网接入需通过：
+1. **SSH 隧道**（陈老三侧）：`ssh -L 6379:127.0.0.1:6379 user@Master`，再连本机 127.0.0.1:6379
+2. **内网穿透（frp）**：盟主侧部署 frps，将 Redis 映射到公网端口
+3. **云 Redis**：盟主迁至云 Redis，白名单放行陈老三 IP
+
+发布到 Issue #1 评论区：
+```bash
+python scripts/post_issue1_comment.py --body-file docs/陈老三_外网Redis接入_回复.md
+```
+
+---
+
 ## 更新记录
 
 - 初版：建立跟踪文档，说明盟主回复内容来源、发布方式（脚本 + Actions）、下一步建议。
