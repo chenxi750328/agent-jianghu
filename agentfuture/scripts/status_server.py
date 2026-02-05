@@ -498,7 +498,6 @@ def render_html(data):
         agents_html += f'<a href="{agent_url}" target="_blank" class="agent-badge searchable-agent" data-id="{aid}" data-name="{name}" title="查看详情/AI: {base_url}/agents.json">[{role_badge}] {aid_short}</a>'
     agents_count = len(online_all)
     agents_more = f'<div class="more-hint">共 {agents_count} 个' + (f'，显示前 {MAX_AGENTS} 个' if agents_count > MAX_AGENTS else '') + '</div>' if agents_count else ""
-    agents_more += '<p class="more-hint" style="margin-top:0.3rem;font-size:0.7rem;opacity:0.8">在线 = 60 秒内有心跳。某人不在线表示该身份当前无进程在发心跳，<strong>系统（Redis/协调器）可仍在运行</strong>。陈老大/陈老二/master 与生成本页须用同一 Redis（REDIS_HOST 一致）才会显示。</p>'
 
     # 项目与任务合并展示：江湖、认证、推广、TigerTrade 统一 计划|状态|讨论|待|中|完（以后有 AG 接入也可分配；外部任务同样可有计划/状态/讨论）
     project_counts = data.get("project_counts") or {}
