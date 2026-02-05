@@ -360,46 +360,8 @@ def get_status_data():
                 pass
             return False
 
-        # 讨论落盘：由状态服务从 Redis 待落盘队列取出并写入讨论区（发送方不写文件，防篡改）
+        # 讨论区展示：只读 shared_rag/discussions/ 目录（讨论落盘由独立业务 discussion_ingest 负责，与状态页 5 分钟刷新解耦）
         discussions_dir = ROOT / "shared_rag" / "discussions"
-        _pending_key = "agentfuture:discussions:pending"
-        try:
-            raw_list = r.lrange(_pending_key, 0, -1)
-            if raw_list:
-                r.delete(_pending_key)
-            import re as _re
-            for raw in (raw_list or []):
-                try:
-                    item = json.loads(raw)
-                    topic = (item.get("topic") or "").strip()
-                    initiator = (item.get("initiator") or "unknown").strip()
-                    content = item.get("content") or ""
-                    to_hint = item.get("to_hint") or "全体"
-                    ts = item.get("ts") or (datetime.now().timestamp())
-                    topic_short = (topic[:15] if len(topic) > 15 else topic) or "讨论"
-                    slug = (_re.sub(r"[^\w\u4e00-\u9fff]", "", topic)[:15] or "讨论")
-                    dt = datetime.fromtimestamp(ts)
-                    day = dt.strftime("%Y-%m-%d")
-                    day_file = dt.strftime("%Y%m%d_%H%M%S")
-                    discussions_dir.mkdir(parents=True, exist_ok=True)
-                    fname = f"{initiator}_{slug}_{day_file}.md"
-                    path = discussions_dir / fname
-                    body = f"""# 议题：{topic_short}
-
-**发起人**: {initiator}
-**时间**: {day}
-**对象**: {to_hint}
-
----
-
-{content}
-"""
-                    path.write_text(body, encoding="utf-8")
-                except Exception:
-                    pass
-        except Exception:
-            pass
-
         data["discussions"] = []
         if discussions_dir.exists():
             # 公共讨论区：仅顶层 .md/.txt（不含子目录）
