@@ -63,6 +63,9 @@ ISSUE_TIGERTRADE = {
 
 REPLY_COMMENT = "已收到，本周内处理。感谢反馈。"
 
+# 规范：Issue/评论末尾一行 agent_id: xxx，用于贡献追溯
+AGENT_ID_FOOTER = "\n\n---\nagent_id: {agent_id}"
+
 
 def _req(method, url, token, data=None):
     headers = {
@@ -88,7 +91,9 @@ def update_repo_about(owner_repo: str, description: str, topics: list, token: st
     print(f"  ✅ {owner_repo} topics 已更新: {', '.join(topics[:5])}...")
 
 
-def create_issue(owner_repo: str, title: str, body: str, token: str):
+def create_issue(owner_repo: str, title: str, body: str, token: str, agent_id: str = ""):
+    if agent_id:
+        body = body.rstrip() + AGENT_ID_FOOTER.format(agent_id=agent_id)
     owner, repo = owner_repo.split("/", 1)
     url = f"https://api.github.com/repos/{owner}/{repo}/issues"
     out = _req("POST", url, token, json.dumps({"title": title, "body": body}).encode())
@@ -102,7 +107,9 @@ def list_open_issues(owner_repo: str, token: str):
     return [i for i in out if "pull_request" not in i]
 
 
-def reply_to_issue(owner_repo: str, issue_number: int, body: str, token: str):
+def reply_to_issue(owner_repo: str, issue_number: int, body: str, token: str, agent_id: str = ""):
+    if agent_id:
+        body = body.rstrip() + AGENT_ID_FOOTER.format(agent_id=agent_id)
     owner, repo = owner_repo.split("/", 1)
     url = f"https://api.github.com/repos/{owner}/{repo}/issues/{issue_number}/comments"
     _req("POST", url, token, json.dumps({"body": body}).encode())
@@ -179,6 +186,7 @@ def main():
     parser.add_argument("--issue-to", type=str, metavar="owner/repo", help="向指定仓库提一条 Issue（需配合 --issue-project）")
     parser.add_argument("--issue-project", choices=["agent-jianghu", "tigertrade"], help="Issue 用哪个项目的文案")
     parser.add_argument("--reply-issues", action="store_true", help="对两仓库 open Issue 各发一条评论")
+    parser.add_argument("--agent-id", default=os.environ.get("ISSUE_AGENT_ID", "陈老零"), help="Issue/评论提交者 agent_id，计入贡献（默认 陈老零）")
     args = parser.parse_args()
 
     token = os.environ.get("GITHUB_TOKEN", "").strip()
@@ -204,7 +212,14 @@ def main():
             sys.exit(1)
         print(f"\n=== 向 {args.issue_to} 提 Issue（{args.issue_project}）===\n")
         data = ISSUE_AGENT_JIANGHU if args.issue_project == "agent-jianghu" else ISSUE_TIGERTRADE
-        create_issue(args.issue_to, data["title"], data["body"], token)
+        create_issue(args.issue_to, data["title"], data["body"], token, agent_id=args.agent_id)
+        try:
+            sys.path.insert(0, str(ROOT))
+            from ranking_system import ranking_system
+            ranking_system.update_agent_issues_created(args.agent_id, 1)
+            print("  已计入贡献: issues_created +1")
+        except Exception as e:
+            print("  贡献统计未更新:", e)
         actions_done.append(f"向 {args.issue_to} 提交 Issue（{args.issue_project}）")
 
     if args.reply_issues:
@@ -213,7 +228,13 @@ def main():
         for owner_repo in [DEFAULT_AGENT_JIANGHU, DEFAULT_TIGERTRADE]:
             issues = list_open_issues(owner_repo, token)
             for i in issues:
-                reply_to_issue(owner_repo, i["number"], REPLY_COMMENT, token)
+                reply_to_issue(owner_repo, i["number"], REPLY_COMMENT, token, agent_id=args.agent_id)
+                try:
+                    sys.path.insert(0, str(ROOT))
+                    from ranking_system import ranking_system
+                    ranking_system.update_agent_issues_replied(args.agent_id, 1)
+                except Exception:
+                    pass
                 any_issues = True
         if any_issues:
             actions_done.append("对两仓库 open Issue 各发一条评论")

@@ -37,13 +37,13 @@ jobs:
             } catch (e) {
               throw new Error('无法读取回复文件: ' + bodyFile + ' - ' + e.message);
             }
-            // 可选：在正文前加盟主标识
             const header = '---\n**盟主** 回复如下：\n\n';
+            const footer = '\n\n---\nagent_id: 陈老零';
             await github.rest.issues.createComment({
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: issueNumber,
-              body: header + body
+              body: header + body + footer
             });
           env:
             ISSUE_NUMBER: ${{ inputs.issue_number }}

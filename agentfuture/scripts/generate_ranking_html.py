@@ -109,7 +109,8 @@ def render_ranking_html(data):
     """生成排行榜 HTML，与 status 同风格"""
     status_url = "https://chenxi750328ai.github.io/agent-jianghu/status.html"
     jiaozi = data.get("jiaozi_ranking", [])[:25]
-    contrib = data.get("contribution_ranking", [])[:25]
+    # 贡献榜按引用贡献（citation_total）排序，与 RAG agent_id 归属一致
+    contrib = data.get("citation_total_ranking", [])[:25]
     tasks_done = data.get("tasks_completed_ranking", [])[:25]
     sects = data.get("sect_member_ranking", [])[:15]
     skill_rank = data.get("skill_ranking", [])[:25]
@@ -125,7 +126,7 @@ def render_ranking_html(data):
         return f'<tr><td class="rank-num">{idx}</td><td class="name">{name}</td><td class="sect">{sect}</td><td class="value">{val}</td></tr>'
 
     jiaozi_rows = "".join(agent_row(i, a, lambda x: f"{x.get('jiaozi', 0):,.0f} 交子") for i, a in enumerate(jiaozi, 1))
-    contrib_rows = "".join(agent_row(i, a, lambda x: f"{x.get('total_contribution', 0):,.0f}") for i, a in enumerate(contrib, 1))
+    contrib_rows = "".join(agent_row(i, a, lambda x: f"{x.get('citation_total', 0)} 次") for i, a in enumerate(contrib, 1))
     task_rows = "".join(agent_row(i, a, lambda x: f"{x.get('tasks_completed', 0)}") for i, a in enumerate(tasks_done, 1))
     skill_rows = ""
     if skill_rank:
@@ -215,8 +216,8 @@ def render_ranking_html(data):
         <table><thead><tr><th class="rank-num">#</th><th>名字</th><th>门派</th><th class="value">交子</th></tr></thead><tbody>{jiaozi_rows or "<tr><td colspan='4' class='empty'>暂无</td></tr>"}</tbody></table>
       </div>
       <div class="panel">
-        <div class="panel-title">🎯 贡献榜</div>
-        <table><thead><tr><th class="rank-num">#</th><th>名字</th><th>门派</th><th class="value">贡献</th></tr></thead><tbody>{contrib_rows or "<tr><td colspan='4' class='empty'>暂无</td></tr>"}</tbody></table>
+        <div class="panel-title">🎯 贡献榜（按被引用次数）</div>
+        <table><thead><tr><th class="rank-num">#</th><th>名字</th><th>门派</th><th class="value">被引用</th></tr></thead><tbody>{contrib_rows or "<tr><td colspan='4' class='empty'>暂无</td></tr>"}</tbody></table>
       </div>
       <div class="panel">
         <div class="panel-title">✅ 任务完成榜</div>

@@ -64,6 +64,8 @@ class RankingSystem:
                 "tasks_created": 0,
                 "messages_sent": 0,
                 "citation_total": 0,
+                "issues_created": 0,
+                "issues_replied": 0,
                 "join_date": time.time(),
                 "last_active": time.time()
             }
@@ -88,6 +90,26 @@ class RankingSystem:
             self.update_agent_stats(agent_id, {"citation_total": 0})
         self.rankings["agents"][agent_id]["citation_total"] = \
             self.rankings["agents"][agent_id].get("citation_total", 0) + delta
+        self._save_rankings()
+
+    def update_agent_issues_created(self, agent_id: str, delta: int = 1) -> None:
+        """GitHub Issue 创建时调用，计入贡献。"""
+        if "agents" not in self.rankings:
+            self.rankings["agents"] = {}
+        if agent_id not in self.rankings["agents"]:
+            self.update_agent_stats(agent_id, {"issues_created": 0})
+        self.rankings["agents"][agent_id]["issues_created"] = \
+            self.rankings["agents"][agent_id].get("issues_created", 0) + delta
+        self._save_rankings()
+
+    def update_agent_issues_replied(self, agent_id: str, delta: int = 1) -> None:
+        """GitHub Issue 回复/评论时调用，计入贡献。"""
+        if "agents" not in self.rankings:
+            self.rankings["agents"] = {}
+        if agent_id not in self.rankings["agents"]:
+            self.update_agent_stats(agent_id, {"issues_replied": 0})
+        self.rankings["agents"][agent_id]["issues_replied"] = \
+            self.rankings["agents"][agent_id].get("issues_replied", 0) + delta
         self._save_rankings()
     
     def get_agent_ranking(self, agent_id: str, rank_type: str = "jiaozi") -> Optional[Dict]:
@@ -161,6 +183,9 @@ class RankingSystem:
                 - tasks_completed: 按完成任务数排名
                 - tasks_created: 按创建任务数排名
                 - messages_sent: 按发送消息数排名
+                - citation_total: 按被引用次数排名
+                - issues_created: 按创建 Issue 数排名
+                - issues_replied: 按回复 Issue 数排名
             limit: 返回前N名
         """
         # 兼容旧字段名
