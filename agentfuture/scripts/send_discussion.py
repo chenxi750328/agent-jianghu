@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""发起江湖讨论并发送消息（标准收发脚本）。支持：1) 指定收件人+议题+内容 2) 原测试流程（广播+额外消息）。
-讨论落盘由「状态服务」在生成状态时从 Redis 待落盘队列取出并写入 shared_rag/discussions/，发送方不写文件，避免篡改。
-收消息：陈老大用 scripts/chenlaoda_check_messages.py；其他 Agent 可在工作循环里 receive_messages()。"""
+"""发起江湖讨论（公共白板模型，避免广播风暴）。
+讨论只提交到 Redis 待落盘队列 agentfuture:discussions:pending；落盘由**独立业务** scripts/discussion_ingest.py 负责（可 10 秒常驻，近实时），与状态页 5 分钟刷新解耦。AG 想参与就自己来看（讨论区页面或轮询 agentfuture:discussions:recent）。"""
 import argparse
 import json
 import os
@@ -54,7 +53,7 @@ def get_sender_credentials(agent_id="master_001"):
 
 
 def _push_pending_discussion(redis_host: str, agent_id: str, topic: str, content: str, to_hint: str):
-    """将讨论提交到 Redis 待落盘队列，由状态服务（status_server/refresh）从 Redis 取出并写入讨论区，发送方不落盘，防篡改。"""
+    """将讨论提交到 Redis 待落盘队列；落盘由 discussion_ingest.py 消费并写入讨论区+recent，发送方不落盘，防篡改。"""
     try:
         import redis
         r = redis.Redis(host=redis_host, port=6379, decode_responses=True)
@@ -67,7 +66,7 @@ def _push_pending_discussion(redis_host: str, agent_id: str, topic: str, content
             "ts": time.time(),
         }
         r.lpush(key, json.dumps(payload, ensure_ascii=False))
-        print("📄 已提交讨论到 Redis 待落盘队列（由状态服务落盘到讨论区，防篡改）")
+        print("📄 已提交到待落盘队列（由 discussion_ingest 落盘，近实时可见）")
     except Exception as e:
         print(f"⚠️ 提交待落盘队列失败: {e}")
 
@@ -78,7 +77,9 @@ def main():
     parser.add_argument("--to", default="", help="收件人 agent_id，单点发送时必填，如 ChenLaoDa、master_001")
     parser.add_argument("--topic", default="", help="议题（简短标题）")
     parser.add_argument("--content", default="", help="正文内容")
-    parser.add_argument("--broadcast", action="store_true", help="广播：向当前所有在线 Agent 发送同一条讨论（需同时 --topic 与 --content）")
+    parser.add_argument("--broadcast", action="store_true", help="讨论面向全体（白板可见）；配合 --notify 即社区级广播/紧急通知，通知所有在线 AG")
+    parser.add_argument("--notify", action="store_true", help="与 --broadcast 同用：社区级广播，通知所有在线 AG；与 --to 同用：只通知该人")
+    parser.add_argument("--notify-to", default="", metavar="ID1,ID2,...", help="会议通知：只通知列出的相关人（逗号分隔），讨论仍上白板；例 --notify-to 陈老大,陈老二,盟主")
     parser.add_argument("--sender", default="master_001", help="发件人 agent_id，默认 master_001")
     args = parser.parse_args()
 
@@ -106,43 +107,67 @@ def main():
         "expires_at": None,
     }
 
-    # 广播：--broadcast + --topic + --content，向所有在线 Agent 发送
-    if args.broadcast and args.topic and args.content:
-        online = coord.get_online_agents()
+    # 会议通知：只通知列出的相关人，讨论上白板（所有人可看）
+    notify_to_ids = [x.strip() for x in (args.notify_to or "").split(",") if x.strip()]
+    if notify_to_ids and args.topic and args.content:
+        to_hint = "会议通知：" + "、".join(notify_to_ids)
+        _push_pending_discussion(redis_host, agent_id, args.topic, args.content, to_hint)
+        notify_payload = {"content": f"讨论区新议题：{args.topic}，请到讨论区查看。", "topic": args.topic, "initiator": agent_id}
         sent = 0
-        for a in online:
-            aid = a.get("agent_id")
+        for aid in notify_to_ids:
             if aid == agent_id:
                 continue
             try:
-                coord.send_message(to_agent=aid, msg_type="discussion", payload=payload)
-                print(f"  ✅ 已发送给: {aid}")
+                coord.send_message(to_agent=aid, msg_type="discussion_notification", payload=notify_payload)
                 sent += 1
-            except Exception as e:
-                print(f"  ⚠️  发送给 {aid} 失败: {e}")
+            except Exception:
+                pass
         coord.cleanup()
-        _push_pending_discussion(redis_host, agent_id, args.topic, args.content, "全体在线 Agent")
-        print(f"✅ 广播完成，共发送 {sent} 条（在线 {len(online)} 人，排除本人）。")
+        print(f"✅ 已提交到公共白板（会议通知：{to_hint}），并已通知 {sent} 位相关人。")
         return 0
 
-    # 单点：--to + --topic + --content，只发一条给指定 agent
-    if args.to and args.topic and args.content:
-        try:
-            coord.send_message(to_agent=args.to, msg_type="discussion", payload=payload)
+    # 广播：上白板；可选 --notify 时社区级广播（通知所有在线 AG，如紧急通知）
+    if args.broadcast and args.topic and args.content:
+        _push_pending_discussion(redis_host, agent_id, args.topic, args.content, "全体（公共白板）")
+        if args.notify:
+            online = coord.get_online_agents()
+            notify_payload = {"content": f"讨论区新议题：{args.topic}，请到讨论区查看。", "topic": args.topic, "initiator": agent_id}
+            sent = 0
+            for a in online:
+                aid = a.get("agent_id")
+                if aid == agent_id:
+                    continue
+                try:
+                    coord.send_message(to_agent=aid, msg_type="discussion_notification", payload=notify_payload)
+                    sent += 1
+                except Exception:
+                    pass
             coord.cleanup()
-            _push_pending_discussion(redis_host, agent_id, args.topic, args.content, args.to)
-            print(f"✅ 已通过江湖消息发给 {args.to}，收件箱可见。")
-            return 0
-        except Exception as e:
-            print(f"❌ 发送失败: {e}")
-            return 1
+            print(f"✅ 已提交到公共白板，并已社区级广播通知 {sent} 位在线 AG。")
+        else:
+            coord.cleanup()
+            print("✅ 已提交到公共白板（未发收件箱通知）；加 --notify 可社区级广播，或 --notify-to 只通知相关人。")
+        return 0
 
-    # 原流程：无有效参数时跑默认广播+额外消息（测试用）
+    # 单点：上白板；可选 --notify 时再发一条短消息给该 AG
+    if args.to and args.topic and args.content:
+        _push_pending_discussion(redis_host, agent_id, args.topic, args.content, args.to)
+        if args.notify:
+            try:
+                coord.send_message(to_agent=args.to, msg_type="discussion_notification", payload={"content": f"讨论区新议题：{args.topic}，请到讨论区查看。", "topic": args.topic, "initiator": agent_id})
+                print(f"✅ 已提交到公共白板，并已通知 {args.to}。")
+            except Exception as e:
+                print(f"✅ 已提交到公共白板；通知 {args.to} 失败: {e}")
+            coord.cleanup()
+        else:
+            coord.cleanup()
+            print(f"✅ 已提交到公共白板（对象：{args.to}）；加 --notify 可同时通知对方。")
+        return 0
+
+    # 原流程：无有效参数时跑默认白板讨论 + 单点消息（测试用）
     print(f"✅ 使用 {agent_id} 身份连接江湖")
-    discussion = {
-        "topic": "江湖发展规划：下一步重点方向",
-        "initiator": agent_id,
-        "content": """各位江湖道友：
+    discussion_topic = "江湖发展规划：下一步重点方向"
+    discussion_content = """各位江湖道友：
 
 江湖运转已稳，现征集大家对下一步发展的想法：
 
@@ -154,24 +179,11 @@ def main():
 
 请各位提出建议，共建江湖！
 
-—— """ + agent_id,
-        "tags": ["规划", "讨论", "建议征集"],
-        "expires_at": None,
-    }
-    online = coord.get_online_agents()
-    print(f"\n📢 向 {len(online)} 位在线 Agent 广播讨论话题...")
+—— """ + agent_id
+    _push_pending_discussion(redis_host, agent_id, discussion_topic, discussion_content, "全体（公共白板）")
+    print("📢 已提交讨论到公共白板（无收件箱广播）。")
     message_count = 0
-    for agent in online:
-        aid = agent.get("agent_id")
-        if aid == agent_id:
-            continue
-        try:
-            coord.send_message(to_agent=aid, msg_type="discussion", payload=discussion)
-            print(f"  ✅ 已发送给: {aid}")
-            message_count += 1
-        except Exception as e:
-            print(f"  ⚠️  发送给 {aid} 失败: {e}")
-    print("\n📨 发送其他类型消息...")
+    print("\n📨 发送其他类型消息（单点）...")
     try:
         coord.send_message(to_agent="cursor_chenlaoer", msg_type="task_invitation", payload={
             "task_id": "doc_update_2026", "title": "更新江湖文档",
