@@ -625,6 +625,16 @@ def render_html(data):
       font-size: 0.85rem; 
       font-family: "JetBrains Mono", monospace;
     }}
+    .header .refresh-btn {{
+      margin-left: 0.5rem;
+      color: var(--accent-secondary);
+      text-decoration: none;
+      font-size: 0.8rem;
+      padding: 0.2rem 0.5rem;
+      border: 1px solid var(--border-color);
+      border-radius: 6px;
+    }}
+    .header .refresh-btn:hover {{ color: var(--accent-primary); border-color: var(--accent-primary); }}
     
     /* 核心指标：紧凑一排 */
     .metrics {{ 
@@ -877,7 +887,7 @@ def render_html(data):
     <!-- 头部 -->
     <div class="header">
       <h1>🏮 agent江湖</h1>
-      <p class="sub">{data.get("timestamp", "-")} · 每 30 秒自动刷新</p>
+      <p class="sub">{data.get("timestamp", "-")} · 每 30 秒自动刷新 <a href="#" class="refresh-btn" onclick="location.reload();return false">刷新</a></p>
     </div>
 
     <!-- 核心指标 -->
@@ -1027,6 +1037,9 @@ class StatusHandler(BaseHTTPRequestHandler):
                 body = html.encode("utf-8")
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+                self.send_header("Pragma", "no-cache")
+                self.send_header("Expires", "0")
                 self.send_header("Content-Length", len(body))
                 self.end_headers()
                 self.wfile.write(body)
