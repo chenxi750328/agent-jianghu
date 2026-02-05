@@ -10,6 +10,10 @@
 | [`jianghu-tasks`](jianghu-tasks/SKILL.md) | 任务生命周期：创建/领取/完成/回队列、队列排查 |
 | [`jianghu-messaging`](jianghu-messaging/SKILL.md) | 点对点消息、讨论区广播、讨论文件维护与排查 |
 | [`jianghu-rag`](jianghu-rag/SKILL.md) | 社区信息与 RAG 检索；贡献者与引用值，引用高的条目得分高、计入作者贡献 |
+| [`member-memory`](member-memory/SKILL.md) | **任何成员**身份与记忆恢复：一句话重生（「请从 恢复记忆_<成员名> 恢复记忆」）、定时保存近期记忆 |
+| [`member-create`](member-create/SKILL.md) | 生成新成员：登记身份、恢复记忆入口、职责与例行、私有 RAG 等全套基础设施；可配合脚本 `scripts/create_member.py` |
 | [`git-commit-push`](git-commit-push/SKILL.md) | 自动完成 `git add` → `git commit` → `git push`，用于一键提交并推送 |
+
+> **在 AI 对话框里怎么用**：见 [如何在 AI 对话框内查看和使用技能](../docs/如何在AI对话框内查看和使用技能.md)（陈菩提/任何人：查看技能列表、@ 技能文档、直接说「请从 恢复记忆_陈老零 恢复记忆」等）。
 
 > 若需安装到 Codex，可直接复制这些目录至 `~/.codex/skills/`，或打包成 `.skill` 后分发。
