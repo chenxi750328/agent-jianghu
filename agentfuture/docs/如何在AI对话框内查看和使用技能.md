@@ -50,6 +50,11 @@
 
 这样 AI 会先读取你 @ 的文档，再按其中说明执行。
 
+**若输入 @ 后没有看到 skills 目录**：@ 的列表通常是「最近打开 / 已索引」的文件，不一定直接出现 skills 文件夹。可以：
+- **在 @ 后面继续输入路径**：输入 `@` 后接着输入 `skills` 或 `skills/README`，用搜索框过滤，找到 `agentfuture/skills/README.md` 或 `skills/README.md`（若工作区根是 agentfuture）；
+- **先打开再 @**：先在左侧文件树打开 `agentfuture/skills/README.md` 或任意 `skills/xxx/SKILL.md`，再在对话框输入 `@`，从「最近文件」里选该文件；
+- **直接输入完整路径**：部分环境支持输入 `@agentfuture/skills/README.md` 或 `@skills/README.md`（依工作区根目录而定）回车，即使列表里没显示也能引用。
+
 ### 方式 3：使用 Codex 技能（若已安装 Codex）
 
 若你本地装了 **Codex**，并把本仓库技能复制到了 `~/.codex/skills/`（见 [技能列表_打包发布](技能列表_打包发布.md)），则可在支持 Codex 的客户端（如 Cursor 集成 Codex 时）里，用自然语言直接调用已安装技能，无需每次 @ 文件。
