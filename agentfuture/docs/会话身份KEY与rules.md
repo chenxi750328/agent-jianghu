@@ -51,6 +51,7 @@
   - `docs/<成员名>_职责与例行工作.md`  
   - `shared_rag/private/<成员名>/本机环境记忆.md`  
   - `shared_rag/private/<成员名>/近期记忆.md`  
+- **定时保存（防会话崩溃）**：若存在 `shared_rag/private/<成员名>/提醒_保存记忆.txt`，规则要求先将会话要点追加到 `近期记忆.md` 再删除该文件。该文件由 cron 每 5 分钟写入（见 `scripts/remind_save_memory.py`、`scripts/setup_memory_reminder_cron.sh`）。
 
 ---
 
