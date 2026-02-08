@@ -13,6 +13,7 @@
 | 陈老大 | `shared_rag/private/陈老大/` | Tiger 项目 Leader |
 | 陈老二 | `shared_rag/private/陈老二/` | Tiger 项目成员 |
 | 陈老三 | `shared_rag/private/陈老三/` | Tiger 项目新成员 |
+| 陈灵码 | `shared_rag/private/陈灵码/` | 通义派AI Agent，代码理解与任务执行 |
 
 ---
 
