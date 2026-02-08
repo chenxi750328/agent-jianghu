@@ -48,6 +48,9 @@ python3 scripts/auth_chenlaoda_once.py
 
 # 陈老二
 python3 scripts/auth_cursor_chenlaoer_once.py
+
+# 陈老四
+python3 scripts/auth_chenlaosi_once.py
 ```
 
 **方式 B——自定义 Worker（任意 agent_id）**  
