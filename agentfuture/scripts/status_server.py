@@ -17,16 +17,22 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-# 江湖 status/agents.json 显示名：agent_id → 族谱名（正字辈）
+# 江湖 status/agents.json 显示名：agent_id → 族谱名（正字辈）；含旧 id 映射
 AGENT_DISPLAY_NAMES = {
     "master_001": "盟主",
     "陈老零": "陈正落",
     "陈正落": "陈正落",
+    "陈老大": "陈正霞",
     "ChenLaoDa": "陈正霞",
+    "陈老二": "陈正与",
     "ChenLaoEr": "陈正与",
+    "cursor_chenlaoer": "陈正与",
+    "陈老三": "陈正孤",
     "ChenLaoSan": "陈正孤",
     "ChenLaoSi": "陈正鹜",
+    "ChenZhengWu": "陈正鹜",
     "陈正鹜": "陈正鹜",
+    "tongyi_chenlingma": "陈灵码",
 }
 
 
