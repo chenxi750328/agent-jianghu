@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 推送重试直到成功（陈老大例行：不得让陈老零重复要求）
+# 推送重试直到成功（陈正霞例行：不得让陈正落重复要求）
 # 用法: 在 agentfuture 仓库根目录执行 ./scripts/push_until_success.sh
 set -e
 cd "$(git rev-parse --show-toplevel)"

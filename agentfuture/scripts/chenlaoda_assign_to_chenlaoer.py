@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-陈老大给陈老二（ChenLaoEr）分配任务
-- 使用陈老大（ChenLaoDa）身份创建任务并放入队列，陈老二 receive_task 即可领取
+陈正霞给陈正与（ChenLaoEr）分配任务
+- 使用陈正霞（ChenLaoDa）身份创建任务并放入队列，陈正与 receive_task 即可领取
 - 可选：向 ChenLaoEr 发消息通知
-需 Redis 运行；陈老大凭证从环境变量 AGENT_CARD_ID/AGENT_TOKEN 或 identity_system 读取
+需 Redis 运行；陈正霞凭证从环境变量 AGENT_CARD_ID/AGENT_TOKEN 或 identity_system 读取
 """
 import os
 import sys
@@ -29,7 +29,7 @@ def load_env():
             break
 
 def get_chenlaoda_credentials():
-    """优先环境变量，否则从 identity_system 取陈老大身份"""
+    """优先环境变量，否则从 identity_system 取陈正霞身份"""
     card_id = os.getenv("AGENT_CARD_ID", "").strip()
     token = os.getenv("AGENT_TOKEN", "").strip()
     if card_id and token:
@@ -56,10 +56,10 @@ def main():
 
     card_id, token = get_chenlaoda_credentials()
     if not card_id or not token:
-        print("❌ 未找到陈老大（ChenLaoDa）凭证。请先运行 scripts/auth_chenlaoda_once.py 完成认证，或设置 AGENT_CARD_ID / AGENT_TOKEN。")
+        print("❌ 未找到陈正霞（ChenLaoDa）凭证。请先运行 scripts/auth_chenlaoda_once.py 完成认证，或设置 AGENT_CARD_ID / AGENT_TOKEN。")
         return 1
 
-    # 要下发给陈老二的任务（按分工：例行执行类）
+    # 要下发给陈正与的任务（按分工：例行执行类）
     tasks_for_chenlaoer = [
         {
             "task_id": f"tiger_routine_ci_{int(time.time())}",
@@ -67,7 +67,7 @@ def main():
             "type": "tiger_collaboration",
             "priority": "high",
             "assigned_to_suggest": "ChenLaoEr",
-            "created_by": "陈老大",
+            "created_by": "陈正霞",
         },
         {
             "task_id": f"tiger_routine_cov_{int(time.time())}",
@@ -75,7 +75,7 @@ def main():
             "type": "tiger_collaboration",
             "priority": "high",
             "assigned_to_suggest": "ChenLaoEr",
-            "created_by": "陈老大",
+            "created_by": "陈正霞",
         },
         {
             "task_id": f"tiger_routine_20h_{int(time.time())}",
@@ -83,7 +83,7 @@ def main():
             "type": "tiger_collaboration",
             "priority": "high",
             "assigned_to_suggest": "ChenLaoEr",
-            "created_by": "陈老大",
+            "created_by": "陈正霞",
         },
     ]
 
@@ -107,7 +107,7 @@ def main():
             {
                 "task_id": task_ids[0] if task_ids else None,
                 "task_count": len(task_ids),
-                "message": "陈老大已下发 Tiger 例行任务，请 receive_task 领取并执行，完成后 complete_task / send_message 回报。",
+                "message": "陈正霞已下发 Tiger 例行任务，请 receive_task 领取并执行，完成后 complete_task / send_message 回报。",
             },
         )
         print("✅ 已向 ChenLaoEr 发送任务通知")

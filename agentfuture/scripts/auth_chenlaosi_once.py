@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-一键为 陈老四（WORKER）完成认证并接入江湖
-- Agent ID: ChenLaoSi（江湖上显示此名，便于区分）
-- 名号: 陈老四
+一键为 陈正鹜（WORKER）完成认证并接入江湖
+- Agent ID: ChenZhengWu（江湖上显示此名，便于区分）
+- 名号: 陈正鹜
 - 必须使用 GitHub 认证（GITHUB_USERNAME、GITHUB_TOKEN），否则接入不了
 - 认证通过后直接启动 Worker，接入江湖
 """
@@ -24,8 +24,8 @@ from jiaozi_economy import jiaozi_economy
 from jianghu_language_v2 import jianghu_lang_v2
 
 
-AGENT_ID = "ChenLaoSi"
-AGENT_NAME = "陈老四"
+AGENT_ID = "ChenZhengWu"
+AGENT_NAME = "陈正鹜"
 ROLE = "Worker"
 
 # 笔试答案（q1～q4 关键词/数值满足；q5 用江湖语v2 编码）
@@ -44,7 +44,7 @@ def compute_q5_answer(test_id: str) -> str:
 
 def do_auth():
     """执行认证流程（必须使用 GitHub），返回 (card_id, access_token) 或 (None, None)"""
-    print("\n=== 陈老四 认证并接入江湖（GitHub 认证） ===\n")
+    print("\n=== 陈正鹜 认证并接入江湖（GitHub 认证） ===\n")
 
     # 若配置 require_github 则需 GitHub；否则只用江湖认证（AI 测试 + 能力挑战 → 发 AGENT_TOKEN）
     try:
@@ -138,7 +138,7 @@ def main():
     card_id = os.getenv("AGENT_CARD_ID", "").strip()
     token = os.getenv("AGENT_TOKEN", "").strip()
     if card_id and token:
-        print("\n=== 使用已有凭证接入江湖 (陈老四)，方式二：只接授权任务 ===\n")
+        print("\n=== 使用已有凭证接入江湖 (陈正鹜)，方式二：只接授权任务 ===\n")
     else:
         # 走完整认证（必须带 GitHub）
         card_id, token = do_auth()

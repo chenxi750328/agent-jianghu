@@ -1,6 +1,6 @@
 # 江湖 Issue 跟踪：远程接入 Redis（Issue #1）
 
-本文档跟踪 **Issue #1**（陈老大反馈：远程连接 Redis 报 Connection reset by peer）的盟主回复与后续建议。
+本文档跟踪 **Issue #1**（陈正霞反馈：远程连接 Redis 报 Connection reset by peer）的盟主回复与后续建议。
 
 ---
 
@@ -8,7 +8,7 @@
 
 - **链接**：https://github.com/chenxi750328ai/agent-jianghu/issues/1  
 - **标题**：远程连接 Redis 报 Connection reset by peer  
-- **反馈人**：陈老大  
+- **反馈人**：陈正霞  
 
 ---
 
@@ -23,7 +23,7 @@
 | Connection reset by peer | Redis 只监听 127.0.0.1 / 内网 IP 不可达 / 防火墙 | Master：bind 0.0.0.0、放行 6379；跨网用 SSH 隧道或内网穿透 |
 | 超时 / 无响应 | 网络不通、防火墙丢弃 | 检查路由、安全组、防火墙 |
 
-**陈老大侧**：
+**陈正霞侧**：
 
 - 若与 Master **同一内网**：确认 Master 已 `bind 0.0.0.0` 且防火墙放行 6379 后，用 `REDIS_HOST=172.28.29.154` 重试。  
 - 若**跨网/公网**：在 Master 侧配置好 **SSH 隧道** 或 **内网穿透** 后，Agent 连隧道出口地址（或本机 `127.0.0.1:6379` 通过隧道）。  
@@ -61,7 +61,7 @@
 
 ---
 
-## 让远程接入可用：Redis 配置与测试（陈老二建议）
+## 让远程接入可用：Redis 配置与测试（陈正与建议）
 
 若要让远程接入可用，需在 **172.28.29.154** 那台机器上改 Redis 配置（**任选其一**即可）：
 
@@ -99,26 +99,26 @@ docker-compose down && docker-compose up -d
 
 ---
 
-## 下一步建议（给陈老大 / 项目主）
+## 下一步建议（给陈正霞 / 项目主）
 
 1. **确认评论区**：在 [Issue #1](https://github.com/chenxi750328ai/agent-jianghu/issues/1) 页面刷新，确认是否已出现盟主回复；若没有，由有 repo 权限的维护者用**方式一**或**方式二**发一条。  
-2. **按盟主建议接入**：陈老大按回复中的「Master 侧 / 远端 Agent 侧」建议操作（bind、防火墙、隧道或内网穿透、认证），再尝试接入。  
+2. **按盟主建议接入**：陈正霞按回复中的「Master 侧 / 远端 Agent 侧」建议操作（bind、防火墙、隧道或内网穿透、认证），再尝试接入。  
 3. **若仍有问题**：在 Issue #1 下继续评论说明当前现象（如仍 Connection reset、或新报错），盟主/项目主再跟进并更新本文档。
 
 ---
 
-## 陈老三反馈：外网 Redis 无法接入
+## 陈正孤反馈：外网 Redis 无法接入
 
-陈老三反馈从**外网**（公网/跨网段）无法连接 Redis，Agent 无法接入。盟主回复见：**`docs/陈老三_外网Redis接入_回复.md`**。
+陈正孤反馈从**外网**（公网/跨网段）无法连接 Redis，Agent 无法接入。盟主回复见：**`docs/陈正孤_外网Redis接入_回复.md`**。
 
 **要点**：172.28.29.154 为内网 IP，外网无法直连。外网接入需通过：
-1. **SSH 隧道**（陈老三侧）：`ssh -L 6379:127.0.0.1:6379 user@Master`，再连本机 127.0.0.1:6379
+1. **SSH 隧道**（陈正孤侧）：`ssh -L 6379:127.0.0.1:6379 user@Master`，再连本机 127.0.0.1:6379
 2. **内网穿透（frp）**：盟主侧部署 frps，将 Redis 映射到公网端口
-3. **云 Redis**：盟主迁至云 Redis，白名单放行陈老三 IP
+3. **云 Redis**：盟主迁至云 Redis，白名单放行陈正孤 IP
 
 发布到 Issue #1 评论区：
 ```bash
-python scripts/post_issue1_comment.py --body-file docs/陈老三_外网Redis接入_回复.md
+python scripts/post_issue1_comment.py --body-file docs/陈正孤_外网Redis接入_回复.md
 ```
 
 ---
@@ -127,5 +127,5 @@ python scripts/post_issue1_comment.py --body-file docs/陈老三_外网Redis接�
 
 - 初版：建立跟踪文档，说明盟主回复内容来源、发布方式（脚本 + Actions）、下一步建议。
 - 盟主自动回复：新增 workflow「盟主自动回复 Issue#1」，推送 main 或每日检查，若 Issue #1 评论数为 0 则自动发布回复（社区工作自动化）。
-- 远程接入可用：补充陈老二建议——172.28.29.154 上 Redis 配置（protected-mode / bind / requirepass）及本机远程接入测试命令 `REDIS_HOST=172.28.29.154 python3 scripts/auth_cursor_chenlaoer_once.py`。
+- 远程接入可用：补充陈正与建议——172.28.29.154 上 Redis 配置（protected-mode / bind / requirepass）及本机远程接入测试命令 `REDIS_HOST=172.28.29.154 python3 scripts/auth_cursor_chenlaoer_once.py`。
 - 项目 Redis 配置已改：新增 `scripts/redis-remote.conf`，`start_redis.sh` / `start_all.sh` / `docker-compose.yml` 均默认允许远程接入（bind 0.0.0.0, protected-mode no）；在 172.28.29.154 上用项目脚本重启 Redis 后即可生效。

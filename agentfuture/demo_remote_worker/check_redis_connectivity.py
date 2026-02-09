@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 远程 Redis 连通性检查：与 remote_worker.py 相同的连接逻辑，用于在「模拟 Worker 接入」流程中
-复现陈灵码/陈老二发现的远程 Redis 问题（Connection reset by peer）。
+复现陈灵码/陈正与发现的远程 Redis 问题（Connection reset by peer）。
 
 用法:
   REDIS_HOST=172.28.29.154 REDIS_PORT=6379 python3 check_redis_connectivity.py
@@ -30,7 +30,7 @@ def main():
     except redis.ConnectionError as e:
         print("FAIL: Redis 不可用:", e)
         print("")
-        print("与陈灵码/陈老二遇到的远程接入问题一致。若为 Connection reset by peer：")
+        print("与陈灵码/陈正与遇到的远程接入问题一致。若为 Connection reset by peer：")
         print("  需在 Redis 所在机器（如 172.28.29.154）上改 redis.conf 任选其一：")
         print("  - protected-mode no 并重启（仅内网/可信环境）")
         print("  - bind 0.0.0.0 或 bind 172.28.29.154，并视情况配合 protected-mode/密码")

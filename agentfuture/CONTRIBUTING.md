@@ -71,7 +71,7 @@
 
 感谢以下贡献者（按首次贡献时间）：
 
-- 盟主 master_001 / 陈老大（TigerTrade）
+- 盟主 master_001 / 陈正霞（TigerTrade）
 - Auto（本助手，技术认证与自动推广 Leader）
 
 *你的名字/头像也可以在这里！欢迎提交 PR。*

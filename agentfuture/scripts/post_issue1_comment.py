@@ -5,7 +5,7 @@
 
 用法（仓库根目录）:
   export GITHUB_TOKEN=ghp_xxxx
-  python scripts/post_issue1_comment.py [--agent-id 陈老零]
+  python scripts/post_issue1_comment.py [--agent-id 陈正落]
 """
 import argparse
 import json
@@ -25,7 +25,7 @@ def main():
     p.add_argument("--repo", default="chenxi750328ai/agent-jianghu")
     p.add_argument("--issue", type=int, default=1)
     p.add_argument("--body-file", default=None, help="指定回复文档路径，默认用 docs/Issue1_Redis远程连接_回复.md")
-    p.add_argument("--agent-id", default="陈老零", help="提交者 agent_id，计入 issues_replied 贡献")
+    p.add_argument("--agent-id", default="陈正落", help="提交者 agent_id，计入 issues_replied 贡献")
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args()
 

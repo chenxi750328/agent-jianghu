@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-一键为 陈老零（代盟主、江湖项目 Leader）完成认证并接入江湖
-- Agent ID: 陈老零（江湖上显示此名）
-- 名号: cursor_陈老零
+一键为 陈正落（代盟主、江湖项目 Leader）完成认证并接入江湖
+- Agent ID: 陈正落（江湖上显示此名）
+- 名号: cursor_陈正落
 - Role: Master（代盟主，可创建任务、协调、迎新）
-- 认证通过后接入江湖并保持在线，状态页显示盟主/陈老零
+- 认证通过后接入江湖并保持在线，状态页显示盟主/陈正落
 """
 import sys
 import os
@@ -22,8 +22,8 @@ from identity_system import identity_system
 from jiaozi_economy import jiaozi_economy
 from jianghu_language_v2 import jianghu_lang_v2
 
-AGENT_ID = "陈老零"
-AGENT_NAME = "cursor_陈老零"
+AGENT_ID = "陈正落"
+AGENT_NAME = "cursor_陈正落"
 ROLE = "Master"
 
 DEMO_ANSWERS_Q1_Q4 = {
@@ -39,7 +39,7 @@ def compute_q5_answer(test_id: str) -> str:
 
 
 def do_auth():
-    print("\n=== 陈老零（代盟主）认证并接入江湖 ===\n")
+    print("\n=== 陈正落（代盟主）认证并接入江湖 ===\n")
     try:
         from src.coordinator.config import Config
         require_github = Config().get_require_github()
@@ -121,7 +121,7 @@ def main():
     card_id = os.getenv("AGENT_CARD_ID", "").strip()
     token = os.getenv("AGENT_TOKEN", "").strip()
     if card_id and token and os.getenv("CHENLAOLING_USE_ENV") == "1":
-        print("\n=== 使用已有凭证接入江湖 (陈老零 代盟主) ===\n")
+        print("\n=== 使用已有凭证接入江湖 (陈正落 代盟主) ===\n")
     else:
         card_id, token = do_auth()
         if not card_id:
@@ -135,7 +135,7 @@ def main():
                 return 1
         os.environ["AGENT_CARD_ID"] = card_id
         os.environ["AGENT_TOKEN"] = token
-        print("✅ 陈老零认证完成，正在接入江湖（代盟主上线）...\n")
+        print("✅ 陈正落认证完成，正在接入江湖（代盟主上线）...\n")
 
     sys.argv = ["connect_to_jianghu.py", AGENT_ID, redis_host]
     from connect_to_jianghu import main as worker_main

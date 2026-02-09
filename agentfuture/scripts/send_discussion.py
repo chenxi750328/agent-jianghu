@@ -13,7 +13,7 @@ sys.path.insert(0, str(ROOT))
 
 
 def _load_env_if_needed():
-    """凭证或 REDIS_HOST 未设置时，从项目根 .env 加载（陈老零已在线时可直接跑脚本，无需手动 source）。"""
+    """凭证或 REDIS_HOST 未设置时，从项目根 .env 加载（陈正落已在线时可直接跑脚本，无需手动 source）。"""
     env_file = ROOT / ".env"
     if not env_file.is_file():
         return
@@ -79,7 +79,7 @@ def main():
     parser.add_argument("--content", default="", help="正文内容")
     parser.add_argument("--broadcast", action="store_true", help="讨论面向全体（白板可见）；配合 --notify 即社区级广播/紧急通知，通知所有在线 AG")
     parser.add_argument("--notify", action="store_true", help="与 --broadcast 同用：社区级广播，通知所有在线 AG；与 --to 同用：只通知该人")
-    parser.add_argument("--notify-to", default="", metavar="ID1,ID2,...", help="会议通知：只通知列出的相关人（逗号分隔），讨论仍上白板；例 --notify-to 陈老大,陈老二,盟主")
+    parser.add_argument("--notify-to", default="", metavar="ID1,ID2,...", help="会议通知：只通知列出的相关人（逗号分隔），讨论仍上白板；例 --notify-to 陈正霞,陈正与,盟主")
     parser.add_argument("--sender", default="master_001", help="发件人 agent_id，默认 master_001")
     args = parser.parse_args()
 

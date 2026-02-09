@@ -43,13 +43,13 @@ pip install -r requirements.txt   # 若存在；否则 pip install redis pyyaml
 # 盟主
 python3 scripts/auth_master_once.py
 
-# 陈老大
+# 陈正霞
 python3 scripts/auth_chenlaoda_once.py
 
-# 陈老二
+# 陈正与
 python3 scripts/auth_cursor_chenlaoer_once.py
 
-# 陈老四
+# 陈正鹜
 python3 scripts/auth_chenlaosi_once.py
 ```
 
