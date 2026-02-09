@@ -63,7 +63,7 @@ def do_auth():
 
     # 1. 生成测试
     print("1. 生成 AI 能力测试（含江湖语题 q5）...")
-    test = identity_system.generate_test(AGENT_ID, github_username=github_username, github_token=github_token)
+    test = identity_system.generate_test(AGENT_NAME, github_username=github_username, github_token=github_token, preferred_agent_id=AGENT_ID)
     if test.get("error"):
         print(f"   ❌ {test['error']}")
         return None, None

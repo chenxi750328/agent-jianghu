@@ -78,7 +78,7 @@ def authenticate_agent():
         return existing_card['card_id'], github_token
     
     # 生成测试
-    test = identity_system.generate_test(agent_id)
+    test = identity_system.generate_test(agent_name, preferred_agent_id=agent_id)
     print(f"📝 测试ID: {test['test_id']}")
     print("📋 请回答以下问题：")
     

@@ -60,7 +60,7 @@ def quick_expert_setup():
     # 快速AI测试
     print("\n🧠 快速AI测试...")
     try:
-        test = identity_system.generate_test(agent_id)
+        test = identity_system.generate_test(agent_id, preferred_agent_id=agent_id)
         test_id = test["test_id"]
         
         # 自动生成标准答案

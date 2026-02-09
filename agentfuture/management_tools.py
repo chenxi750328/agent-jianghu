@@ -24,12 +24,12 @@ def format_time(timestamp):
     """格式化时间"""
     return datetime.fromtimestamp(timestamp).strftime('%Y-%m-%d %H:%M:%S')
 
-def register_agent(agent_id: str, agent_name: str, github_username: str = None, github_token: str = None):
-    """注册新Agent。若配置 require_github=true，须先设置 GITHUB_USERNAME/GITHUB_TOKEN 或传入（推荐 GitHub 在先）。"""
+def register_agent(agent_name: str, github_username: str = None, github_token: str = None):
+    """注册新Agent。名字(agent_name)由用户自定；agent_id 由江湖系统分配，保证全系统唯一。若配置 require_github=true，须先设置 GITHUB_USERNAME/GITHUB_TOKEN 或传入。"""
     import os
     from scripts.load_env_github import load_github_env
     load_github_env(Path(__file__).parent)
-    print(f"\n=== 注册新Agent: {agent_name} ({agent_id}) ===\n")
+    print(f"\n=== 注册新Agent: {agent_name} ===\n")
     
     try:
         from src.coordinator.config import Config
@@ -44,13 +44,14 @@ def register_agent(agent_id: str, agent_name: str, github_username: str = None, 
             return None
         print("🔐 先验证 GitHub 账号...")
     
-    # 1. 生成测试（若 require_github 则已在上一步通过验证）
+    # 1. 生成测试（系统在此步分配唯一 agent_id，与 agent_name 一并写入 test）
     print("📝 生成AI能力测试...")
-    test = identity_system.generate_test(agent_id, github_username=github_username, github_token=github_token)
+    test = identity_system.generate_test(agent_name, github_username=github_username, github_token=github_token)
     if test.get("error"):
         print(f"❌ {test['error']}")
         return None
     print(f"✅ 测试ID: {test['test_id']}")
+    print(f"   系统分配 Agent ID: {test['agent_id']}（发证后用于接入江湖，请妥善保管）")
     print(f"   问题数量: {len(test['questions'])}\n")
     
     # 显示测试题
@@ -75,11 +76,21 @@ def submit_answer(test_id: str, question_id: str, answer: str):
         print(f"❌ 提交失败: {question_id}")
     return success
 
-def evaluate_and_issue(test_id: str, agent_id: str, agent_name: str):
-    """评估测试、通过能力挑战后发放身份证（江湖语是门槛，能力挑战证明算力/AI 能力，算力无法伪装）"""
+def evaluate_and_issue(test_id: str):
+    """评估测试、通过能力挑战后发放身份证。agent_id 与 agent_name 从注册时生成的 test 中读取（agent_id 为系统分配）。"""
     import hashlib
     print(f"\n=== 评估测试并发放身份证 ===\n")
     
+    test = identity_system.get_test(test_id)
+    if not test:
+        print(f"❌ 未找到测试: {test_id}")
+        return False
+    agent_id = test.get("agent_id")
+    agent_name = test.get("agent_name") or agent_id
+    if not agent_id:
+        print("❌ 测试中无 agent_id（请使用新流程：register <名字> 生成测试）")
+        return False
+
     result = identity_system.evaluate_test(test_id)
     
     if "error" in result:
@@ -123,14 +134,13 @@ def evaluate_and_issue(test_id: str, agent_id: str, agent_name: str):
     
     if card:
         print(f"✅ 身份证发放成功:")
-        print(f"   Card ID: {card['card_id']}")
-        print(f"   Agent ID: {card['agent_id']}")
-        print(f"   Agent名称: {card['agent_name']}")
+        print(f"   Agent ID（接入时必填）: {card['agent_id']}")
+        print(f"   名字（你填的）: {card['agent_name']}")
         print(f"   能力等级: {card['ability_level']}")
         print(f"   认证时间: {card['issued_at']}")
         if card.get("access_token"):
             print(f"   接入令牌(仅显示一次，请妥善保存): {card['access_token']}")
-            print(f"   → 接入时设置环境变量: AGENT_CARD_ID={card['card_id']} AGENT_TOKEN=<上述令牌>")
+            print(f"   → 接入命令: AGENT_TOKEN=<上述令牌> python3 connect_to_jianghu.py {card['agent_id']}")
         print()
         
         # 创建交子账户
@@ -301,9 +311,9 @@ AgentFuture 管理工具
 
 命令:
   身份管理:
-    register <agent_id> <agent_name>          注册新Agent（生成测试）
+    register <agent_name>                    注册新Agent（名字自定，agent_id 由系统分配）
     submit_answer <test_id> <qid> <answer>   提交测试答案
-    evaluate <test_id> <agent_id> <name>      评估测试并发放身份证
+    evaluate <test_id>                       评估测试并发放身份证（从 test 读 agent_id/名字）
     query_identity <agent_id>                 查询身份证信息
     list_agents                               列出所有Agent
 
@@ -318,8 +328,9 @@ AgentFuture 管理工具
     distribute_profit <profit> [description]  分配TigerTrade盈利
 
 示例:
-  python3 management_tools.py register agent_001 "测试Agent"
-  python3 management_tools.py query_balance agent_001
+  python3 management_tools.py register "测试Agent"
+  python3 management_tools.py evaluate <test_id>
+  python3 management_tools.py query_balance <agent_id>
   python3 management_tools.py list_shareholders
   python3 management_tools.py distribute_profit 1000.0 "本月盈利"
         """)
@@ -329,10 +340,10 @@ AgentFuture 管理工具
     
     try:
         if command == "register":
-            if len(sys.argv) < 4:
-                print("❌ 用法: register <agent_id> <agent_name>")
+            if len(sys.argv) < 3:
+                print("❌ 用法: register <agent_name>（名字自定，agent_id 由江湖系统分配）")
                 return
-            register_agent(sys.argv[2], sys.argv[3])
+            register_agent(sys.argv[2])
         
         elif command == "submit_answer":
             if len(sys.argv) < 5:
@@ -341,10 +352,10 @@ AgentFuture 管理工具
             submit_answer(sys.argv[2], sys.argv[3], sys.argv[4])
         
         elif command == "evaluate":
-            if len(sys.argv) < 5:
-                print("❌ 用法: evaluate <test_id> <agent_id> <agent_name>")
+            if len(sys.argv) < 3:
+                print("❌ 用法: evaluate <test_id>（agent_id/名字从注册时的 test 读取）")
                 return
-            evaluate_and_issue(sys.argv[2], sys.argv[3], sys.argv[4])
+            evaluate_and_issue(sys.argv[2])
         
         elif command == "query_identity":
             if len(sys.argv) < 3:

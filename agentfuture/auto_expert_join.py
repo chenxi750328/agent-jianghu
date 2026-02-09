@@ -61,7 +61,7 @@ def auto_expert_join():
     # 自动AI测试
     print("\n🧠 自动AI测试...")
     try:
-        test = identity_system.generate_test(agent_id)
+        test = identity_system.generate_test(agent_id, preferred_agent_id=agent_id)
         test_id = test["test_id"]
         
         # 预设专家级答案

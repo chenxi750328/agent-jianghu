@@ -53,8 +53,8 @@ class UnifiedCoordinator:
             redis_host: Redis主机（None=从配置读取）
             redis_port: Redis端口（None=从配置读取）
             redis_password: Redis密码（None=从配置读取）
-            identity_card_id: 江湖身份牌ID（强制认证时必填）
-            identity_token: 接入令牌/密码（发证时一次性给出，强制认证时必填）
+            identity_card_id: 身份牌编号（可选，不填则只验 token）
+            identity_token: 接入令牌（发证时给出，必填）
         """
         self.agent_id = agent_id
         self.role = role
@@ -113,8 +113,8 @@ class UnifiedCoordinator:
             token = identity_token or os.getenv("AGENT_TOKEN")
             if not identity_system.verify_id_card(agent_id, card_id=card_id, token=token):
                 raise RuntimeError(
-                    "未通过测试与密码认证，不允许接入。请先完成 AI 能力测试并获取江湖身份牌与接入令牌（access_token）。"
-                    " 使用 management_tools.py 或 demo_agent_registration.py 完成认证。"
+                    "未通过身份认证。请先完成 AI 能力测试并获取接入令牌（AGENT_TOKEN），"
+                    "再设置 AGENT_TOKEN=xxx 后运行 connect_to_jianghu.py <agent_id>。"
                 )
             print(f"✅ 身份认证通过: {agent_id}")
         

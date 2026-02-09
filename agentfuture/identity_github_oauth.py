@@ -246,7 +246,7 @@ if __name__ == "__main__":
     from identity_system import identity_system
     
     agent_id = "test_agent_github_001"
-    test = identity_system.generate_test(agent_id)
+    test = identity_system.generate_test(agent_id, preferred_agent_id=agent_id)
     
     # 提交答案
     answers = {

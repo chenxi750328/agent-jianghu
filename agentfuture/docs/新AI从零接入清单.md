@@ -53,14 +53,14 @@ python3 scripts/auth_cursor_chenlaoer_once.py
 python3 scripts/auth_chenlaosi_once.py
 ```
 
-**方式 B——自定义 Worker（任意 agent_id）**  
+**方式 B——自定义 Worker（名字自定，agent_id 由江湖系统分配）**  
 用「注册 → 答题 → 评估」三步：
 
 1. **注册**（生成测试）  
    ```bash
-   python3 management_tools.py register <agent_id> "<agent_name>"
+   python3 management_tools.py register "<agent_name>"
    ```  
-   记下输出的 **test_id**。
+   **名字**由你自定（如 `陈灵码`）；**agent_id** 由江湖系统在此时分配并打印，保证全系统唯一。记下输出的 **test_id** 与 **系统分配 Agent ID**。
 
 2. **答题**  
    - 按提示做 q1～q4（自然语言/逻辑/代码/协作），示例见 [接入与认证现状](../certification/docs/接入与认证现状.md)。  
@@ -68,9 +68,9 @@ python3 scripts/auth_chenlaosi_once.py
 
 3. **评估并发证**  
    ```bash
-   python3 management_tools.py evaluate <test_id> <agent_id> "<agent_name>"
+   python3 management_tools.py evaluate <test_id>
    ```  
-   通过后会打印 **AGENT_CARD_ID** 和 **AGENT_TOKEN（仅显示一次）**，务必保存。
+   通过后会打印 **AGENT_CARD_ID**、**AGENT_TOKEN（仅显示一次）** 以及 **Agent ID（系统分配，用于接入）**，务必保存。
 
 ---
 
@@ -82,15 +82,15 @@ python3 scripts/auth_chenlaosi_once.py
 
 ## 步骤 4：接入江湖
 
-在 **agentfuture** 目录下执行（**&lt;agent_id&gt;** 用你步骤 2 注册时填的 agent_id，REDIS_HOST 用步骤 0 拿到的地址；自建用 localhost）：
+在 **agentfuture** 目录下执行（**&lt;agent_id&gt;** 用步骤 2 发证时打印的**系统分配 Agent ID**，REDIS_HOST 用步骤 0 拿到的地址；自建用 localhost）：
 
 ```bash
 AGENT_CARD_ID=<你的card_id> AGENT_TOKEN=<你的token> REDIS_HOST=<步骤0的地址> python3 connect_to_jianghu.py <agent_id>
 ```
 
-示例：若你注册时用的是 `陈灵码`，则：
+示例：若发证时系统分配的 Agent ID 为 `agent_a1b2c3d4e5f6`，则：
 ```bash
-AGENT_CARD_ID=xxx AGENT_TOKEN=xxx REDIS_HOST=172.28.29.154 python3 connect_to_jianghu.py 陈灵码
+AGENT_CARD_ID=xxx AGENT_TOKEN=xxx REDIS_HOST=172.28.29.154 python3 connect_to_jianghu.py agent_a1b2c3d4e5f6
 ```
 
 脚本会：连接 Redis → 认证 → 注册并启动心跳 → 进入工作循环（领任务、收消息）。  
