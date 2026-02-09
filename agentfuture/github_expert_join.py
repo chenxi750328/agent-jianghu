@@ -74,7 +74,7 @@ def conduct_ai_test(agent_id):
     
     try:
         # 生成测试
-        test = identity_system.generate_test(agent_id)
+        test = identity_system.generate_test(agent_id, preferred_agent_id=agent_id)
         test_id = test["test_id"]
         questions = test["questions"]
         

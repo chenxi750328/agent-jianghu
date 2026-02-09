@@ -5,8 +5,8 @@
 此脚本提供了更健壮的错误处理和重连机制，解决了常见的异常问题。
 
 身份认证（当前策略：不通过测试与密码认证不允许接入）：
-  - 须先完成 AI 能力测试并获取江湖身份牌与接入令牌
-  - 启动时设置环境变量: AGENT_CARD_ID=<card_id>  AGENT_TOKEN=<access_token>
+  - 须先完成 AI 能力测试并获取接入令牌
+  - 启动时设置环境变量 AGENT_TOKEN=<发证时给的令牌>；AGENT_CARD_ID 可选（不填也能接入）
   - 或使用一键认证: python scripts/auth_master_once.py 后按输出的启动命令执行
 """
 import sys
@@ -70,9 +70,9 @@ class JiangHuAgent:
             try:
                 print(f"🔄 尝试连接江湖系统 (尝试 {retry_count + 1}/{max_retries})...")
                 
-                # 创建协调器（身份认证从环境变量 AGENT_CARD_ID / AGENT_TOKEN 读取）
-                card_id = os.getenv("AGENT_CARD_ID")
+                # 身份认证：只需 AGENT_TOKEN（必填）；AGENT_CARD_ID 可选，不填也能验过
                 token = os.getenv("AGENT_TOKEN")
+                card_id = os.getenv("AGENT_CARD_ID")
                 self.coord = UnifiedCoordinator(
                     self.agent_id,
                     self.role,
@@ -439,9 +439,9 @@ def main():
     if len(sys.argv) < 2:
         print("用法: python connect_to_jianghu.py <agent_id> [redis_host]")
         print("示例: python connect_to_jianghu.py worker_001 172.28.29.154")
-        print("身份认证: 设置环境变量 AGENT_CARD_ID 和 AGENT_TOKEN（发证时一次性给出）")
+        print("身份认证: 设置环境变量 AGENT_TOKEN（发证时一次性给出）；AGENT_CARD_ID 可选")
         print("任务授权: 设置 ALLOWED_TASK_TYPES=类型1,类型2 才接对应类型任务，未设置则不接任何任务")
-        print("示例: AGENT_CARD_ID=ID_xxx AGENT_TOKEN=xxx ALLOWED_TASK_TYPES=demo python connect_to_jianghu.py worker_001 172.28.29.154")
+        print("示例: AGENT_TOKEN=xxx python connect_to_jianghu.py <agent_id> 172.28.29.154")
         sys.exit(1)
     
     agent_id = sys.argv[1]

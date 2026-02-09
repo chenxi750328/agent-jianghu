@@ -4,9 +4,17 @@ AgentFuture 身份认证系统
 - AI能力测试
 - 身份证生成
 - 身份证验证
+
+身份与凭证区分（避免与 CARD ID 混淆）：
+- agent_id：身份（你是谁），江湖内唯一；多实例时也需全局唯一，由本系统用 UUID 生成。
+- card_id（AGENT_CARD_ID）：身份牌编号（某张证的号码），发证时生成，用于「凭证」识别。
+- token（AGENT_TOKEN）：该身份牌对应的密钥；接入时用 agent_id + card_id + token 一起校验，
+  证明「你是该 agent 且持有有效证件」。agent_id 不重复；card_id/ token 是证明该身份的凭证。
 """
 import json
+import os
 import time
+import uuid
 import hashlib
 import secrets
 from pathlib import Path
@@ -67,9 +75,41 @@ class IdentitySystem:
         except Exception:
             return 6
 
-    def generate_test(self, agent_id: str, github_username: str = None, github_token: str = None) -> Dict:
+    def _get_instance_id(self) -> Optional[str]:
+        """可选：多实例时用于 agent_id 前缀，便于区分且避免跨实例撞号。"""
+        try:
+            from src.coordinator.config import Config
+            cfg = Config().config.get("identity", {})
+            if isinstance(cfg.get("instance_id"), str) and cfg["instance_id"].strip():
+                return cfg["instance_id"].strip()[:32]
+        except Exception:
+            pass
+        return (os.getenv("JIANGHU_INSTANCE_ID") or "").strip()[:32] or None
+
+    def _generate_unique_agent_id(self) -> str:
+        """由江湖系统分配唯一 agent_id，单实例与多实例均不重复（含 UUID）。"""
+        used = set(self.identity_db.keys())
+        for t in self.test_db.values():
+            if t.get("agent_id"):
+                used.add(t["agent_id"])
+        prefix = self._get_instance_id()
+        base = "agent_" + uuid.uuid4().hex[:16]
+        candidate = (prefix + "_" + base) if prefix else base
+        if candidate not in used:
+            return candidate
+        for _ in range(20):
+            base = "agent_" + uuid.uuid4().hex[:16]
+            candidate = (prefix + "_" + base) if prefix else base
+            if candidate not in used:
+                return candidate
+        return (prefix + "_" if prefix else "") + "agent_" + uuid.uuid4().hex
+
+    def generate_test(self, agent_name: str, github_username: str = None, github_token: str = None,
+                      preferred_agent_id: str = None) -> Dict:
         """
-        生成AI能力测试题。若配置 require_github=true，须先传 GitHub 账号/令牌通过验证（推荐 GitHub 在先）。
+        生成AI能力测试题。agent_name 为创建账户时用户自定的名字（展示用）。
+        agent_id：若传 preferred_agent_id 则使用（兼容旧脚本/预留 ID），否则由本系统分配唯一 ID。
+        若配置 require_github=true，须先传 GitHub 账号/令牌通过验证（推荐 GitHub 在先）。
         """
         require_github = self._get_require_github()
         if require_github and (not github_username or not github_token):
@@ -84,6 +124,11 @@ class IdentitySystem:
             except Exception as e:
                 return {"error": f"GitHub verification error: {e}"}
 
+        if preferred_agent_id and preferred_agent_id not in self.identity_db and \
+                not any(t.get("agent_id") == preferred_agent_id for t in self.test_db.values()):
+            agent_id = preferred_agent_id
+        else:
+            agent_id = self._generate_unique_agent_id()
         test_id = f"test_{int(time.time())}_{secrets.token_hex(4)}"
         
         # 江湖语题：使用已有江湖语v2，人类难以输入/手打（特殊分隔符‖等），只有能跑江湖语模块的实体能生成正确答案
@@ -94,6 +139,7 @@ class IdentitySystem:
         test = {
             "test_id": test_id,
             "agent_id": agent_id,
+            "agent_name": agent_name,
             "created_at": time.time(),
             "status": "pending",
             "questions": [
@@ -404,6 +450,10 @@ class IdentitySystem:
         self._save_identities()
         return {"card_id": card["card_id"], "access_token": access_token}
 
+    def get_test(self, test_id: str) -> Optional[Dict]:
+        """根据 test_id 获取测试（含系统分配的 agent_id 与用户填的 agent_name）"""
+        return self.test_db.get(test_id)
+
     def get_id_card(self, agent_id: str) -> Optional[Dict]:
         """获取身份证信息"""
         return self.identity_db.get(agent_id)
@@ -454,7 +504,7 @@ if __name__ == "__main__":
     print("=== AgentFuture 身份认证系统测试 ===\n")
     
     agent_id = "test_agent_001"
-    test = identity_system.generate_test(agent_id)
+    test = identity_system.generate_test(agent_id, preferred_agent_id=agent_id)
     test_id = test["test_id"]
     print(f"✅ 生成测试: {test_id}")
     print(f"   问题数量: {len(test['questions'])}\n")

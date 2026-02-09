@@ -83,7 +83,7 @@ def demo_agent_registration():
     print()
     
     # 生成测试并执行
-    test_data = identity_system.generate_test(agent_id)
+    test_data = identity_system.generate_test(agent_id, preferred_agent_id=agent_id)
     test_id = test_data.get("test_id")
     questions = test_data.get("questions", [])
     

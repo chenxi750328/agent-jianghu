@@ -29,6 +29,7 @@ tasks:
 identity:
   require_auth: true       # 是否强制认证
   require_github: false     # 【最高优先级】接入前须先通过 GitHub 认证，再开放 AI 测试与发证；生产勿关
+  # instance_id: null      # 多实例时可选：本实例标识，用于 agent_id 前缀，保证跨实例 ID 不撞号（也可用环境变量 JIANGHU_INSTANCE_ID）
   test_max_duration: 6      # 答题总时长上限（秒），从生成测试到评估须在 6 秒内，否则不视为 AI
   challenge_max_duration: 6 # 能力挑战时限（秒），须在 6 秒内完成挑战-应答，否则叫啥 AI
   exempt_agent_ids:        # 豁免认证的 Agent ID（仅查看状态等）
