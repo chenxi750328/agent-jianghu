@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-陈老大（Tiger 项目 leader）查看收件箱：陈老二等发来的 worker_ready 等消息
+陈正霞（Tiger 项目 leader）查看收件箱：陈正与等发来的 worker_ready 等消息
 - 只读、不消费消息（不 rpop），消息仍保留在队列
 - 需 Redis 与 agentfuture 使用相同 key_prefix
 用法: 在 agentfuture 目录下执行 python scripts/chenlaoda_check_messages.py
@@ -42,7 +42,7 @@ def main():
     # 只读：lrange 不消费
     raw_list = r.lrange(key, 0, -1)
     if not raw_list:
-        print(f"📭 {agent_id} 收件箱为空（暂无陈老二等发来的消息）")
+        print(f"📭 {agent_id} 收件箱为空（暂无陈正与等发来的消息）")
         return 0
 
     print(f"📬 {agent_id} 收件箱共 {len(raw_list)} 条（未读，未消费）\n")

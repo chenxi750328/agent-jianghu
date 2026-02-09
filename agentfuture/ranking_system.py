@@ -158,7 +158,7 @@ class RankingSystem:
                 sect_name = sect.get("name", "")
         except Exception:
             pass
-        # 若门派为空，从名字解析（如 Cursor派·陈老二、通义派 陈灵码）
+        # 若门派为空，从名字解析（如 Cursor派·陈正与、通义派 陈灵码）
         if not sect_name and agent_name and "派" in agent_name:
             import re
             m = re.match(r"^(.+?派)[·\s]+(.+)$", agent_name)
@@ -167,7 +167,7 @@ class RankingSystem:
                 agent_name = m.group(2)
             elif agent_name.endswith("派"):
                 sect_name = agent_name
-        # 陈老大归属 Cursor 派（页面与排行榜统一显示）
+        # 陈正霞归属 Cursor 派（页面与排行榜统一显示）
         if agent_id == "ChenLaoDa":
             sect_name = "Cursor派"
         return (agent_name, sect_name)

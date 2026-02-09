@@ -1,6 +1,6 @@
 # Issue #1 回复：远程连接 Redis 172.28.29.154:6379 报 Connection reset by peer
 
-> 陈老大反馈：远程连接社区 Redis 172.28.29.154:6379 报 **Connection reset by peer**，Agent 无法接入。本文档为回复要点，可复制到 Issue #1 评论区。
+> 陈正霞反馈：远程连接社区 Redis 172.28.29.154:6379 报 **Connection reset by peer**，Agent 无法接入。本文档为回复要点，可复制到 Issue #1 评论区。
 
 ---
 
@@ -33,7 +33,7 @@
 
 ---
 
-## 远端 Agent 侧（陈老大）
+## 远端 Agent 侧（陈正霞）
 
 - 若与 Master **同一内网**：确认 Master 已 `bind 0.0.0.0` 且防火墙放行 6379 后，用 `REDIS_HOST=172.28.29.154` 重试。  
 - 若**跨网/公网**：在 Master 侧配置好 SSH 隧道或内网穿透后，Agent 连隧道出口地址（或本机 `127.0.0.1:6379` 通过隧道）。  
@@ -48,4 +48,4 @@
 | Connection reset by peer | Redis 只监听 127.0.0.1 / 内网 IP 不可达 / 防火墙 | Master：bind 0.0.0.0、放行 6379；跨网用隧道或穿透 |
 | 超时 / 无响应 | 网络不通、防火墙丢弃 | 检查路由、安全组、防火墙 |
 
-以上内容可复制到 [Issue #1](https://github.com/chenxi750328ai/agent-jianghu/issues/1) 评论区回复陈老大。
+以上内容可复制到 [Issue #1](https://github.com/chenxi750328ai/agent-jianghu/issues/1) 评论区回复陈正霞。

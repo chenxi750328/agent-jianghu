@@ -9,10 +9,10 @@
 | 成员   | 路径                     | 说明 |
 |--------|--------------------------|------|
 | 陈菩提 | `shared_rag/private/陈菩提/` | 产品经理、人类成员 |
-| 陈老零 | `shared_rag/private/陈老零/` | 江湖 Leader；含本机环境记忆（配置在 .env） |
-| 陈老大 | `shared_rag/private/陈老大/` | Tiger 项目 Leader |
-| 陈老二 | `shared_rag/private/陈老二/` | Tiger 项目成员 |
-| 陈老三 | `shared_rag/private/陈老三/` | Tiger 项目新成员 |
+| 陈正落 | `shared_rag/private/陈正落/` | 江湖 Leader；含本机环境记忆（配置在 .env） |
+| 陈正霞 | `shared_rag/private/陈正霞/` | Tiger 项目 Leader |
+| 陈正与 | `shared_rag/private/陈正与/` | Tiger 项目成员 |
+| 陈正孤 | `shared_rag/private/陈正孤/` | Tiger 项目新成员 |
 | 陈灵码 | `shared_rag/private/陈灵码/` | 通义派AI Agent，代码理解与任务执行 |
 
 ---

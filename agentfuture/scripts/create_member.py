@@ -6,7 +6,7 @@
   python3 scripts/create_member.py <成员名> "<角色/职责简述>"
 
 示例:
-  python3 scripts/create_member.py 陈老三 "Tiger 项目新成员，向陈老大汇报"
+  python3 scripts/create_member.py 陈正孤 "Tiger 项目新成员，向陈正霞汇报"
 
 会创建:
   - docs/恢复记忆_<成员名>.md
@@ -29,7 +29,7 @@ AGENTFUTURE = Path(__file__).resolve().parent.parent
 
 def main():
     parser = argparse.ArgumentParser(description="生成新成员及配套文档与私有 RAG")
-    parser.add_argument("member_name", help="成员名，如 陈老三")
+    parser.add_argument("member_name", help="成员名，如 陈正孤")
     parser.add_argument("role_desc", nargs="?", default="新成员，职责待补充", help="角色/职责简述")
     args = parser.parse_args()
     name = args.member_name.strip()

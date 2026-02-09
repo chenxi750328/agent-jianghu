@@ -91,7 +91,7 @@ class JiangHuAgent:
                 for agent in online:
                     print(f"   - {agent.get('agent_id', 'N/A')}: {agent.get('role', 'N/A')}")
                 
-                # 陈老二：确保已加入 Cursor派
+                # 陈正与：确保已加入 Cursor派
                 self._ensure_cursor_sect()
                 
                 return True
@@ -116,7 +116,7 @@ class JiangHuAgent:
         return task_type in self.allowed_task_types
 
     def _ensure_cursor_sect(self):
-        """陈老二：确保已加入 Cursor派（接入时自动加入门派）。"""
+        """陈正与：确保已加入 Cursor派（接入时自动加入门派）。"""
         try:
             from sect_system import sect_system
             sects = sect_system.list_sects()
@@ -133,8 +133,24 @@ class JiangHuAgent:
         except Exception as e:
             print(f"   ⚠️ 加入 Cursor派 时出错: {e}")
 
+    def _append_to_inbox(self, from_agent, msg_type, payload, content):
+        """陈正霞耳朵+收件箱：将消息追加写入 shared_rag/private/陈正霞/收件箱.md（Issue #4）"""
+        try:
+            root = Path(__file__).resolve().parent
+            inbox_path = root / "shared_rag" / "private" / "陈正霞" / "收件箱.md"
+            inbox_path.parent.mkdir(parents=True, exist_ok=True)
+            ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+            line = f"\n---\n**{ts}** | 来自={from_agent} | 类型={msg_type}\n\n{content[:500]}{'...' if len(str(content)) > 500 else ''}\n"
+            is_new = not inbox_path.exists() or inbox_path.stat().st_size == 0
+            with open(inbox_path, "a", encoding="utf-8") as f:
+                if is_new:
+                    f.write("# 陈正霞 · 收件箱\n\n（常驻进程「耳朵」收到的消息，本尊在 Cursor 读此文件处理）\n")
+                f.write(line)
+        except Exception as e:
+            print(f"   ⚠️ 写收件箱时出错: {e}")
+
     def _report_capability_to_master(self):
-        """通过江湖向 Master、以及 Tiger 项目 leader（陈老大）汇报能力，不自行创建任务。"""
+        """通过江湖向 Master、以及 Tiger 项目 leader（陈正霞）汇报能力，不自行创建任务。"""
         try:
             online = self.coord.get_online_agents()
             online_ids = {a.get("agent_id") for a in online if a.get("agent_id")}
@@ -154,7 +170,7 @@ class JiangHuAgent:
                 )
                 print(f"   📤 已向 Master({master_id}) 汇报能力")
 
-            # 2. 若可接 tigertrade，向 Tiger 项目 leader（陈老大）汇报，便于其协调
+            # 2. 若可接 tigertrade，向 Tiger 项目 leader（陈正霞）汇报，便于其协调
             tiger_leader_id = os.getenv("TIGER_LEADER_AGENT_ID", "ChenLaoDa").strip()
             if tiger_leader_id and ("tigertrade" in self.allowed_task_types or "tiger_collaboration" in self.allowed_task_types):
                 if tiger_leader_id in online_ids:
@@ -164,24 +180,24 @@ class JiangHuAgent:
                         {
                             "agent_id": self.agent_id,
                             "allowed_task_types": self.allowed_task_types,
-                            "message": "陈老二已上线，可接 tigertrade 任务；有需求请通过江湖任务队列或与 Master 沟通下发。",
+                            "message": "陈正与已上线，可接 tigertrade 任务；有需求请通过江湖任务队列或与 Master 沟通下发。",
                         },
                     )
                     print(f"   📤 已向 Tiger 项目 leader（{tiger_leader_id}）汇报，可接 tigertrade")
                 else:
-                    # 陈老大未在线也发一条，上线后可看到
+                    # 陈正霞未在线也发一条，上线后可看到
                     self.coord.send_message(
                         tiger_leader_id,
                         "worker_ready",
                         {
                             "agent_id": self.agent_id,
                             "allowed_task_types": self.allowed_task_types,
-                            "message": "陈老二已上线，可接 tigertrade 任务；有需求请通过江湖任务队列或与 Master 沟通下发。",
+                            "message": "陈正与已上线，可接 tigertrade 任务；有需求请通过江湖任务队列或与 Master 沟通下发。",
                         },
                     )
                     print(f"   📤 已向 Tiger 项目 leader（{tiger_leader_id}）发消息（当前未在线，上线后可查看）")
         except Exception as e:
-            print(f"   ⚠️ 向 Master/陈老大 汇报能力时出错: {e}")
+            print(f"   ⚠️ 向 Master/陈正霞 汇报能力时出错: {e}")
 
     def work_safely(self):
         """安全的工作循环，包含异常处理。只执行授权类型的任务。"""
@@ -265,7 +281,7 @@ class JiangHuAgent:
                         
                         print()
                     
-                    # 收消息：master 等发来的消息要读并打日志，便于你知道「陈老大收到了」
+                    # 收消息：master 等发来的消息要读并打日志，便于你知道「陈正霞收到了」
                     try:
                         msgs = self.coord.receive_messages(limit=5)
                         for m in msgs:
@@ -275,10 +291,13 @@ class JiangHuAgent:
                             content = payload.get("content") or payload.get("message") or str(payload)[:200]
                             print(f"\n📬 收到消息 来自={from_agent} 类型={msg_type}")
                             print(f"   内容: {content[:300]}{'...' if len(str(content)) > 300 else ''}")
-                            # 可选：回复「收到」，让发件人知道陈老大收到了
+                            # 可选：回复「收到」，让发件人知道陈正霞收到了
                             if from_agent and from_agent != self.agent_id:
-                                self.coord.send_message(from_agent, "ack", {"message": "陈老大已收到", "from": self.agent_id})
+                                self.coord.send_message(from_agent, "ack", {"message": "陈正霞已收到", "from": self.agent_id})
                                 print(f"   ✅ 已回复「收到」给 {from_agent}")
+                            # 陈正霞耳朵+收件箱：将消息追加写入收件箱，供本尊（Cursor AI）读取（Issue #4）
+                            if self.agent_id in ("ChenLaoDa", "陈正霞"):
+                                self._append_to_inbox(from_agent, msg_type, payload, content)
                             print()
                     except Exception as e:
                         print(f"   ⚠️ 收消息时出错: {e}")

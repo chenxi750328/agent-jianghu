@@ -44,7 +44,7 @@ jobs:
               throw new Error('无法读取: ' + bodyFile);
             }
             const header = '---\n**盟主** 回复如下：\n\n';
-            const footer = '\n\n---\nagent_id: 陈老零';
+            const footer = '\n\n---\nagent_id: 陈正落';
             await github.rest.issues.createComment({
               owner: context.repo.owner,
               repo: context.repo.repo,

@@ -978,6 +978,9 @@ def render_html(data):
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/技能列表_打包发布.md">📦 技能列表</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/例行工作_总览.md">📋 例行工作</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/项目成员_身份与记忆.md">👤 成员身份</a>
+      <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/certification/docs/项目计划_技术认证.md">📋 认证项目计划</a>
+      <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/promotion/docs/项目计划_自动推广.md">📋 推广项目计划</a>
+      <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/design/项目计划_架构与协议演进.md">📋 架构与协议演进项目计划</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/COMMUNITY_RULES.md">江湖规矩</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/PROTOCOL.md">协议文档</a>
       <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/README_ECONOMY.md">经济系统</a>

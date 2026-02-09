@@ -5,7 +5,7 @@
 - 向指定精选列表仓库提一条 Issue
 - 对本仓库 open Issue 各发一条评论
 
-需设置环境变量 GITHUB_TOKEN（GitHub Personal Access Token，勾选 repo 或 public_repo）。
+GITHUB_TOKEN 从 .env 或 .ENV 目录读取（与项目其他脚本一致），也可通过环境变量传入。
 运行后会将状态写入仓库根 docs/promotion_status.html。
 """
 import os
@@ -67,6 +67,31 @@ REPLY_COMMENT = "已收到，本周内处理。感谢反馈。"
 AGENT_ID_FOOTER = "\n\n---\nagent_id: {agent_id}"
 
 
+def _load_env():
+    """从 .env 或 .ENV 加载 GITHUB_TOKEN/GITHUB_PAT（若尚未设置），与 update_status_via_github_api 等脚本一致"""
+    if os.environ.get("GITHUB_TOKEN") or os.environ.get("GITHUB_PAT"):
+        return
+    root = Path(__file__).resolve().parent.parent
+    candidates = [
+        root / ".env",
+        root / ".ENV" / ".env",
+        root / ".ENV" / "env",
+        root.parent / ".env",  # 如 /home/cx/.env
+        Path.home() / ".env",
+    ]
+    for env_file in candidates:
+        if env_file and env_file.is_file():
+            for line in env_file.read_text().splitlines():
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, _, v = line.partition("=")
+                k, v = k.strip(), v.strip().strip("'\"")
+                if k in ("GITHUB_TOKEN", "GITHUB_PAT") and v:
+                    os.environ.setdefault("GITHUB_TOKEN", v)
+                    return
+
+
 def _req(method, url, token, data=None):
     headers = {
         "Authorization": f"token {token}",
@@ -82,13 +107,22 @@ def _req(method, url, token, data=None):
         raise SystemExit(f"HTTP {e.code}: {body}")
 
 
-def update_repo_about(owner_repo: str, description: str, topics: list, token: str):
+def update_repo_about(owner_repo: str, description: str, topics: list, token: str) -> bool:
+    """更新单仓 About，成功返回 True，404/无权限等返回 False 并打印原因。"""
     owner, repo = owner_repo.split("/", 1)
     base = f"https://api.github.com/repos/{owner}/{repo}"
-    _req("PATCH", base, token, json.dumps({"description": description}).encode())
-    print(f"  ✅ {owner_repo} description 已更新")
-    _req("PUT", f"{base}/topics", token, json.dumps({"names": topics}).encode())
-    print(f"  ✅ {owner_repo} topics 已更新: {', '.join(topics[:5])}...")
+    try:
+        _req("PATCH", base, token, json.dumps({"description": description}).encode())
+        print(f"  ✅ {owner_repo} description 已更新")
+        _req("PUT", f"{base}/topics", token, json.dumps({"names": topics}).encode())
+        print(f"  ✅ {owner_repo} topics 已更新: {', '.join(topics[:5])}...")
+        return True
+    except SystemExit as e:
+        if "404" in str(e):
+            print(f"  ⚠️ {owner_repo} 404（仓库不存在或 Token 无写权限），跳过")
+        else:
+            print(f"  ⚠️ {owner_repo} 失败: {e}，跳过")
+        return False
 
 
 def create_issue(owner_repo: str, title: str, body: str, token: str, agent_id: str = ""):
@@ -186,25 +220,42 @@ def main():
     parser.add_argument("--issue-to", type=str, metavar="owner/repo", help="向指定仓库提一条 Issue（需配合 --issue-project）")
     parser.add_argument("--issue-project", choices=["agent-jianghu", "tigertrade"], help="Issue 用哪个项目的文案")
     parser.add_argument("--reply-issues", action="store_true", help="对两仓库 open Issue 各发一条评论")
-    parser.add_argument("--agent-id", default=os.environ.get("ISSUE_AGENT_ID", "陈老零"), help="Issue/评论提交者 agent_id，计入贡献（默认 陈老零）")
+    parser.add_argument("--agent-id", default=os.environ.get("ISSUE_AGENT_ID", "陈正落"), help="Issue/评论提交者 agent_id，计入贡献（默认 陈正落）")
+    parser.add_argument("--test", action="store_true", help="仅测试：GET 两仓库信息，不执行 About 更新")
     args = parser.parse_args()
 
-    token = os.environ.get("GITHUB_TOKEN", "").strip()
+    _load_env()
+    token = (os.environ.get("GITHUB_TOKEN") or os.environ.get("GITHUB_PAT") or "").strip()
     if not token:
         print("❌ 请设置环境变量 GITHUB_TOKEN（GitHub Personal Access Token，勾选 repo）")
         print("   例: export GITHUB_TOKEN=ghp_xxxx")
         sys.exit(1)
 
-    if not args.about_only and not args.about and not args.issue_to and not args.reply_issues:
+    if not args.about_only and not args.about and not args.issue_to and not args.reply_issues and not args.test:
         args.about = True
 
     actions_done = []
 
+    if args.test:
+        print("\n=== 测试仓库可访问性（GET）===\n")
+        for owner_repo in [DEFAULT_AGENT_JIANGHU, DEFAULT_TIGERTRADE]:
+            owner, repo = owner_repo.split("/", 1)
+            url = f"https://api.github.com/repos/{owner}/{repo}"
+            try:
+                out = _req("GET", url, token)
+                print(f"  ✅ {owner_repo} 可读，当前 description: {(out.get('description') or '(空)')[:50]}...")
+            except SystemExit as e:
+                print(f"  ❌ {owner_repo} GET 失败: {e}")
+        write_promotion_status(["测试完成"])
+        print("\n✅ 测试完成\n")
+        return
+
     if args.about_only or args.about:
         print("\n=== 更新两仓库 About ===\n")
-        update_repo_about(DEFAULT_AGENT_JIANGHU, ABOUT_AGENT_JIANGHU["description"], ABOUT_AGENT_JIANGHU["topics"], token)
-        update_repo_about(DEFAULT_TIGERTRADE, ABOUT_TIGERTRADE["description"], ABOUT_TIGERTRADE["topics"], token)
-        actions_done.append("更新两仓库 GitHub About（Description + Topics）")
+        ok1 = update_repo_about(DEFAULT_AGENT_JIANGHU, ABOUT_AGENT_JIANGHU["description"], ABOUT_AGENT_JIANGHU["topics"], token)
+        ok2 = update_repo_about(DEFAULT_TIGERTRADE, ABOUT_TIGERTRADE["description"], ABOUT_TIGERTRADE["topics"], token)
+        if ok1 or ok2:
+            actions_done.append("更新 GitHub About（Description + Topics）" + (f"：{DEFAULT_AGENT_JIANGHU}" if ok1 else "") + (f"、{DEFAULT_TIGERTRADE}" if ok2 else ""))
 
     if args.issue_to:
         if not args.issue_project:

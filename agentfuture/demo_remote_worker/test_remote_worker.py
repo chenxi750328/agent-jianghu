@@ -147,14 +147,14 @@ def test_task_with_id_field_only(fake_redis):
 
 
 # ========== 接入测试：连真实 Redis，测实际江湖系统问题 ==========
-# 模拟 Worker 接入 = Worker 模拟 + 真实 Redis。此测试连真实江湖 Redis，用于发现陈灵码/陈老二遇到的远程接入问题。
+# 模拟 Worker 接入 = Worker 模拟 + 真实 Redis。此测试连真实江湖 Redis，用于发现陈灵码/陈正与遇到的远程接入问题。
 # 设 REDIS_HOST 后运行，否则跳过（CI 不设则只跑上面协议单元测试）。
 @pytest.mark.skipif(
     not os.environ.get("REDIS_HOST"),
     reason="未设置 REDIS_HOST，跳过接入测试（设 REDIS_HOST 连真实 Redis 可测实际江湖系统问题）",
 )
 def test_remote_redis_connectivity():
-    """接入测试：连真实 Redis，与 remote_worker.py / 陈灵码/陈老二 同逻辑，用于发现实际江湖远程 Redis 配置问题"""
+    """接入测试：连真实 Redis，与 remote_worker.py / 陈灵码/陈正与 同逻辑，用于发现实际江湖远程 Redis 配置问题"""
     host = os.environ.get("REDIS_HOST")
     port = int(os.environ.get("REDIS_PORT", "6379"))
     try:
@@ -168,6 +168,6 @@ def test_remote_redis_connectivity():
     except redis.ConnectionError as e:
         pytest.fail(
             f"远程 Redis 不可用 ({host}:{port}): {e}\n"
-            "与陈灵码/陈老二发现的远程接入问题一致。需在 Redis 所在机器（如 172.28.29.154）上改 redis.conf："
+            "与陈灵码/陈正与发现的远程接入问题一致。需在 Redis 所在机器（如 172.28.29.154）上改 redis.conf："
             "protected-mode no 或 bind 0.0.0.0 并重启。详见主仓库 Issue #1 与 docs/江湖Issue跟踪_远程接入Redis.md"
         )
