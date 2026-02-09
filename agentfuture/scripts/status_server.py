@@ -17,6 +17,18 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+# 江湖 status/agents.json 显示名：agent_id → 族谱名（正字辈）
+AGENT_DISPLAY_NAMES = {
+    "master_001": "盟主",
+    "陈老零": "陈正落",
+    "陈正落": "陈正落",
+    "ChenLaoDa": "陈正霞",
+    "ChenLaoEr": "陈正与",
+    "ChenLaoSan": "陈正孤",
+    "ChenLaoSi": "陈正鹜",
+    "陈正鹜": "陈正鹜",
+}
+
 
 def get_ops_status(redis_host: str = "localhost"):
     """
@@ -146,6 +158,7 @@ def get_status_data():
         online = coord.get_online_agents()
         for a in online:
             aid = a.get("agent_id", "?")
+            a["agent_name"] = AGENT_DISPLAY_NAMES.get(aid, a.get("agent_name") or aid)
             a["skills"] = skill_system.get_agent_skills(aid)
             a["detail_url"] = f"{BASE_URL}/agent.html?id={aid}"
             a["json_url"] = f"{BASE_URL}/agents.json"
@@ -428,7 +441,7 @@ def get_status_data():
             if card.get("status") != "active":
                 continue
             aid = card.get("agent_id", "?")
-            name = card.get("agent_name", aid)
+            name = AGENT_DISPLAY_NAMES.get(aid, card.get("agent_name", aid))
             sect = ""
             try:
                 sect = ranking_system._get_agent_display_name(aid)[1] or ""
