@@ -16,6 +16,8 @@ AGENT_SKILLS_DB = Path("/tmp/agentfuture_agent_skills.json")
 SKILL_EXAM_DB = Path("/tmp/agentfuture_skill_exams.json")
 ROOT = Path(__file__).resolve().parent
 SKILLS_BANK_ROOT = ROOT / "shared_rag" / "skills"
+# 种子数据：盟主/陈正落等技能入仓，任意机器生成 status 时都会合并，避免「上次搞过又不见」
+AGENT_SKILLS_SEED = ROOT / "certification" / "data" / "agent_skills_seed.json"
 
 # 技能分类：业界常用 AI/工程 技能
 SKILL_CATALOG = [
@@ -39,12 +41,31 @@ class SkillSystem:
         self.agent_skills = self._load_agent_skills()
 
     def _load_agent_skills(self) -> Dict:
+        data = {}
         if AGENT_SKILLS_DB.exists():
             try:
-                return json.loads(AGENT_SKILLS_DB.read_text())
+                data = json.loads(AGENT_SKILLS_DB.read_text())
             except Exception:
                 pass
-        return {}
+        if AGENT_SKILLS_SEED.exists():
+            try:
+                valid_ids = {s["skill_id"] for s in SKILL_CATALOG}
+                seed = json.loads(AGENT_SKILLS_SEED.read_text(encoding="utf-8"))
+                for agent_id, skills in seed.items():
+                    if not isinstance(skills, dict):
+                        continue
+                    if agent_id not in data:
+                        data[agent_id] = {}
+                    for skill_id, rec in skills.items():
+                        if skill_id not in valid_ids:
+                            continue
+                        level = max(1, min(5, rec.get("level", 1)))
+                        have = data[agent_id].get(skill_id, {}).get("level", 0)
+                        if have < level:
+                            data[agent_id][skill_id] = {"level": level, "certified_at": rec.get("certified_at", 0)}
+            except Exception:
+                pass
+        return data
 
     def _save_agent_skills(self):
         AGENT_SKILLS_DB.write_text(json.dumps(self.agent_skills, indent=2, ensure_ascii=False))

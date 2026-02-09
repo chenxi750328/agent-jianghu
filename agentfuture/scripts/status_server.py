@@ -34,6 +34,25 @@ AGENT_DISPLAY_NAMES = {
     "陈正鹜": "陈正鹜",
     "tongyi_chenlingma": "陈灵码",
 }
+# 同一人多个 id 合并为一条：旧 id → 规范 id（族谱名或主 id），页面只展示规范 id，人数为真实人数
+CANONICAL_AGENT_IDS = {
+    "陈老零": "陈正落",
+    "陈正落": "陈正落",
+    "陈老大": "陈正霞",
+    "ChenLaoDa": "陈正霞",
+    "陈老二": "陈正与",
+    "ChenLaoEr": "陈正与",
+    "cursor_chenlaoer": "陈正与",
+    "陈老三": "陈正孤",
+    "ChenLaoSan": "陈正孤",
+    "ChenLaoSi": "陈正鹜",
+    "ChenZhengWu": "陈正鹜",
+    "陈正鹜": "陈正鹜",
+    "tongyi_chenlingma": "陈灵码",
+    "master_001": "master_001",
+    "status_viewer": "status_viewer",
+    "ChenLaoWu": "陈老五",
+}
 
 
 def get_ops_status(redis_host: str = "localhost"):
@@ -436,17 +455,19 @@ def get_status_data():
     # 身份（含等级分布）+ 全部 Agent 公开信息（供招募与核对）
     try:
         from identity_system import identity_system
-        from skill_system import skill_system
+        from skill_system import skill_system, LEVEL_NAMES as SKILL_LEVEL_NAMES
         from ranking_system import ranking_system
         ids = identity_system.list_all_identities()
         active = [i for i in ids if i.get("status") == "active"]
         data["identity_total"] = len(ids)
         data["identity_active"] = len(active)
-        all_agents_public = []
+        # 按规范 id 合并同一人多条身份，只展示一条（agent_id 用族谱名/主 id），技能取各 id 并集最高等级
+        by_canonical = {}
         for card in ids:
             if card.get("status") != "active":
                 continue
             aid = card.get("agent_id", "?")
+            canonical_id = CANONICAL_AGENT_IDS.get(aid, aid)
             name = AGENT_DISPLAY_NAMES.get(aid, card.get("agent_name", aid))
             sect = ""
             try:
@@ -454,14 +475,33 @@ def get_status_data():
             except Exception:
                 pass
             skills = skill_system.get_agent_skills(aid)
+            if canonical_id not in by_canonical:
+                by_canonical[canonical_id] = {"name": name, "sect": sect, "skills_by_id": {}}
+            for s in skills:
+                sid, lv = s["skill_id"], s.get("level", 1)
+                by_canonical[canonical_id]["skills_by_id"][sid] = max(
+                    by_canonical[canonical_id]["skills_by_id"].get(sid, 0), lv
+                )
+        all_agents_public = []
+        for canonical_id, info in by_canonical.items():
+            for s in skill_system.get_agent_skills(canonical_id):
+                sid, lv = s["skill_id"], s.get("level", 1)
+                info["skills_by_id"][sid] = max(info["skills_by_id"].get(sid, 0), lv)
+            catalog = skill_system.catalog
+            skills_list = [
+                {"skill_id": sid, "name": catalog.get(sid, {}).get("name", sid), "level": lv, "level_name": SKILL_LEVEL_NAMES.get(lv, "入门")}
+                for sid, lv in info["skills_by_id"].items()
+            ]
             all_agents_public.append({
-                "agent_id": aid,
-                "agent_name": name,
-                "sect": sect,
-                "skills": [{"skill_id": s["skill_id"], "name": s["name"], "level": s["level"], "level_name": s["level_name"]} for s in skills],
-                "detail_url": f"{BASE_URL}/agent.html?id={aid}",
+                "agent_id": canonical_id,
+                "agent_name": info["name"],
+                "sect": info["sect"],
+                "skills": skills_list,
+                "detail_url": f"{BASE_URL}/agent.html?id={canonical_id}",
             })
         data["all_agents_public"] = all_agents_public
+        data["identity_total"] = len(all_agents_public)
+        data["identity_active"] = len(all_agents_public)
         for card in active:
             level = card.get("ability_level", "").lower()
             if "expert" in level or "专家" in level:
