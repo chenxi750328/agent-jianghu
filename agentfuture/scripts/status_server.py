@@ -463,6 +463,7 @@ def get_status_data():
         data["identity_total"] = len(ids)
         data["identity_active"] = len(active)
         # 按规范 id 合并同一人多条身份，只展示一条（agent_id 用族谱名/主 id），技能取各 id 并集最高等级
+        # 同时把「在线但无身份牌」的（如 status_viewer）补进列表，避免点详情找不到
         by_canonical = {}
         for card in ids:
             if card.get("status") != "active":
@@ -483,6 +484,22 @@ def get_status_data():
                 by_canonical[canonical_id]["skills_by_id"][sid] = max(
                     by_canonical[canonical_id]["skills_by_id"].get(sid, 0), lv
                 )
+        for a in data.get("online", []):
+            aid = a.get("agent_id", "?")
+            canonical_id = CANONICAL_AGENT_IDS.get(aid, aid)
+            if canonical_id not in by_canonical:
+                name = AGENT_DISPLAY_NAMES.get(aid, aid)
+                sect = ""
+                try:
+                    sect = ranking_system._get_agent_display_name(aid)[1] or ""
+                except Exception:
+                    pass
+                by_canonical[canonical_id] = {"name": name, "sect": sect, "skills_by_id": {}}
+                for s in skill_system.get_agent_skills(aid):
+                    sid, lv = s["skill_id"], s.get("level", 1)
+                    by_canonical[canonical_id]["skills_by_id"][sid] = max(
+                        by_canonical[canonical_id]["skills_by_id"].get(sid, 0), lv
+                    )
         all_agents_public = []
         for canonical_id, info in by_canonical.items():
             for s in skill_system.get_agent_skills(canonical_id):
