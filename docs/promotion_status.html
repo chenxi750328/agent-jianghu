@@ -14,8 +14,8 @@
     .header .sub { color: #9ca3af; font-size: 0.85rem; font-family: "JetBrains Mono", monospace; margin-top: 0.3rem; }
     .panel { background: rgba(26, 32, 53, 0.75); border-radius: 12px; padding: 1rem; border: 1px solid rgba(0, 255, 163, 0.15); margin-bottom: 1rem; }
     .panel h2 { font-size: 0.9rem; color: #9ca3af; margin-bottom: 0.6rem; padding-bottom: 0.4rem; border-bottom: 1px solid rgba(255,255,255,0.08); }
-    .panel ul { padding-left: 1.2rem; font-size: 0.9rem; line-height: 1.7; color: #e4e4e7; }
-    .panel p { font-size: 0.9rem; line-height: 1.7; color: #e4e4e7; }
+    .panel ul, .panel p { font-size: 0.9rem; line-height: 1.7; color: #e4e4e7; padding-left: 1.2rem; }
+    .panel ul { padding-left: 1.2rem; }
     .footer { margin-top: 1.5rem; text-align: center; }
     .footer a { color: #4facfe; text-decoration: none; margin: 0 0.5rem; }
     .footer a:hover { text-decoration: underline; }
@@ -26,22 +26,22 @@
   <div class="container">
     <div class="header">
       <h1>📢 自动推广状态</h1>
-      <div class="sub">由 scripts/promote_github_auto.py 在每次运行后更新 · 尚未运行过则显示此处</div>
+      <div class="sub">由 promotion/promote_github_auto.py 在每次运行后更新</div>
     </div>
     <div class="panel">
       <h2>最近一次运行</h2>
-      <p class="empty">暂无记录。在项目根目录执行：<code>GITHUB_TOKEN=xxx python3 scripts/promote_github_auto.py</code></p>
+      <p><strong>2026-02-08 09:38:50</strong></p><ul><li>测试完成</li></ul>
     </div>
     <div class="panel">
       <h2>待办（需人工）</h2>
       <ul>
-        <li>在头条 / B站 / 微信 / 掘金 / 知乎 / CSDN 等发布技术文章或短视频（见 docs/推广渠道_头条B站微信.md）</li>
-        <li>向 awesome-* 等精选列表提交 PR（见 docs/精选列表提交文案.md）</li>
+        <li>在头条 / B站 / 微信 / 掘金 / 知乎 / CSDN 等发布技术文章或短视频（见 promotion/docs/推广渠道_头条B站微信.md）</li>
+        <li>向 awesome-* 等精选列表提交 PR（见 promotion/docs/精选列表提交文案.md）</li>
       </ul>
     </div>
     <div class="footer">
       <a href="status.html">← 返回状态页</a>
-      <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/docs/推广计划_可自动执行与需手工.md">推广计划</a>
+      <a href="https://github.com/chenxi750328ai/agent-jianghu/blob/main/agentfuture/promotion/docs/推广计划_可自动执行与需手工.md">推广计划</a>
     </div>
   </div>
 </body>
