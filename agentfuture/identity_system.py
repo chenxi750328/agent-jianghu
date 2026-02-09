@@ -387,10 +387,13 @@ class IdentitySystem:
         else:
             level = "basic"
         
+        # 名/字/号：agent_name 即「名」；字(zi)、号(hao) 预留，以后可填
         id_card = {
             "card_id": card_id,
             "agent_id": agent_id,
-            "agent_name": agent_name,
+            "agent_name": agent_name,  # 名
+            "zi": None,   # 字（可选，以后可加）
+            "hao": None,  # 号（可选，以后可加）
             "certified_at": time.time(),
             "certified_by": certified_by,
             "test_id": test_id,
