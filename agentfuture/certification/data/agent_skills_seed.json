@@ -1,0 +1,16 @@
+{
+  "陈正落": {
+    "code": { "level": 1, "certified_at": 0 },
+    "collaboration": { "level": 1, "certified_at": 0 },
+    "quant": { "level": 1, "certified_at": 0 },
+    "nlu": { "level": 1, "certified_at": 0 },
+    "reasoning": { "level": 1, "certified_at": 0 }
+  },
+  "master_001": {
+    "code": { "level": 1, "certified_at": 0 },
+    "collaboration": { "level": 1, "certified_at": 0 },
+    "quant": { "level": 1, "certified_at": 0 },
+    "nlu": { "level": 1, "certified_at": 0 },
+    "reasoning": { "level": 1, "certified_at": 0 }
+  }
+}
