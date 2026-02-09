@@ -183,9 +183,10 @@ def get_status_data():
         online = coord.get_online_agents()
         for a in online:
             aid = a.get("agent_id", "?")
+            canonical_id = CANONICAL_AGENT_IDS.get(aid, aid)
             a["agent_name"] = AGENT_DISPLAY_NAMES.get(aid, a.get("agent_name") or aid)
             a["skills"] = skill_system.get_agent_skills(aid)
-            a["detail_url"] = f"{BASE_URL}/agent.html?id={aid}"
+            a["detail_url"] = f"{BASE_URL}/agent.html?id={canonical_id}"
             a["json_url"] = f"{BASE_URL}/agents.json"
         data["online"] = online
         data["masters"] = [a for a in online if a.get("role") == "Master"]
@@ -550,11 +551,12 @@ def render_html(data):
     agents_html = ""
     for a in online_display:
         aid = a.get("agent_id", "?")
+        canonical_id = CANONICAL_AGENT_IDS.get(aid, aid)
         role = a.get("role", "")
         role_badge = "M" if role == "Master" else "W"
         name = a.get("agent_name", aid)
         label = (name or aid)[:18]  # 页面上显示族谱名，便于识别
-        agent_url = a.get("detail_url") or f"{base_url}/agent.html?id={aid}"
+        agent_url = a.get("detail_url") or f"{base_url}/agent.html?id={canonical_id}"
         agents_html += f'<a href="{agent_url}" target="_blank" class="agent-badge searchable-agent" data-id="{aid}" data-name="{name}" title="查看详情/AI: {base_url}/agents.json">[{role_badge}] {html_module.escape(label)}</a>'
     agents_count = len(online_all)
     agents_more = f'<div class="more-hint">共 {agents_count} 个' + (f'，显示前 {MAX_AGENTS} 个' if agents_count > MAX_AGENTS else '') + '</div>' if agents_count else ""
