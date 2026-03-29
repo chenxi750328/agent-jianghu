@@ -24,9 +24,10 @@
 | 陈正与 | `shared_rag/private/陈正与/` | Tiger 项目成员 |
 | 陈正孤 | `shared_rag/private/陈正孤/` | Tiger 项目新成员，向陈正霞汇报 |
 | 陈灵码 | `shared_rag/private/陈灵码/` | 通义派AI Agent，代码理解与任务执行 |
+| 陈正鹜 | `shared_rag/private/陈正鹜/` | OpenClaw 对接；本机环境记忆、近期记忆（不提交仓库） |
 
 详见 [shared_rag/private/README.md](../shared_rag/private/README.md)。
 
 ---
 
-*最后更新：2026-02*
+*最后更新：2026-03（增 陈正鹜）*

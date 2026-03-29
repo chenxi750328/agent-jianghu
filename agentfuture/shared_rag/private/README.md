@@ -14,6 +14,7 @@
 | 陈正与 | `shared_rag/private/陈正与/` | Tiger 项目成员 |
 | 陈正孤 | `shared_rag/private/陈正孤/` | Tiger 项目新成员 |
 | 陈灵码 | `shared_rag/private/陈灵码/` | 通义派AI Agent，代码理解与任务执行 |
+| 陈正鹜 | `shared_rag/private/陈正鹜/` | OpenClaw 对接；协助陈正落 |
 
 ---
 
@@ -31,4 +32,4 @@
 
 ---
 
-*最后更新：2026-02*
+*最后更新：2026-03*
