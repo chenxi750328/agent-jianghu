@@ -38,6 +38,10 @@ python3 promotion/promote_github_auto.py --about --reply-issues
 
 详细参数与待办见 `promotion/docs/推广计划_可自动执行与需手工.md`。
 
+## OpenClaw 与推广协作
+
+- 由负责 **OpenClaw 对接** 的助手协助 **陈正落** 完成需浏览器/SDK 的推广动作（如站外发文链路、Gateway 健康），分工与例行见 [OpenClaw对接与推广协作](docs/OpenClaw对接与推广协作.md)。
+
 ## 相关链接
 
 - [江湖治理规范（社区三大项目）](../docs/江湖治理规范.md)
