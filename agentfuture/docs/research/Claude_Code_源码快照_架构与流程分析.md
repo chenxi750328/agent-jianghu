@@ -179,11 +179,42 @@ flowchart LR
 
 ---
 
-## 9. 修订记录
+## 9. 附录（OpenClaw 生成 + 人工校对）
+
+### 9.1 本次如何调用 OpenClaw
+
+- **已执行**：`openclaw agent --local --agent main`（嵌入式 Agent，使用 `~/.openclaw/openclaw.json` 中已配置的通义等模型），提示词文件：`agentfuture/scripts/prompts/openclaw_claude_arch_doc_expand.txt`。  
+- **Gateway**：本机 **18789** 上常有**其他进程**占用且 token 与 `~/.openclaw/openclaw.json` 不一致时，会出现 `gateway token mismatch`，`openclaw agent`（未显式 `--local`）会**失败并回退嵌入式**。处理办法：① `openclaw doctor` / 统一 token；② 在**空闲端口**前台启动：`openclaw gateway run --port 18790 --token openclaw-local-dev`（与配置中 `gateway.auth.token` 保持一致），控制台 **http://127.0.0.1:18790/**；③ 若要让 CLI 走该端口，需在配置里设置 **gateway.remote**（或官方文档推荐项）指向 `ws://127.0.0.1:18790/gateway`，当前 CLI 仍可能固定连 **18789**，以 `openclaw agent` 日志中 `Gateway target` 为准。  
+- **本轮**：已在后台启动 **18790** Gateway（token 与配置一致），便于浏览器打开控制台；**文档扩写**实际通过 **`--local`** 完成，不依赖该端口上的 RPC（避免 CLI 仍指向 18789 的问题）。  
+- **一键复跑**（本地扩写附录草稿）：`bash agentfuture/scripts/openclaw_expand_claude_research.sh`  
+- **Python SDK**：需 **Python ≥3.11** 安装 `openclaw-sdk`；当前环境若为 3.10，请用 `python3.11 -m pip install openclaw-sdk` 或 conda 环境调用 `juejin_publish_via_openclaw.py` 等脚本。
+
+### 9.2 附录 A：模块与目录对照（供对照源码）
+
+> OpenClaw 初稿中的 `src/index.tsx`（根入口）、笼统的 `src/config/` 等与该快照**不符**，下表已按常见树结构校对。
+
+| 架构分层 | 典型路径（相对于 `claude-code-snapshot-backup-master/`） |
+|----------|----------------------------------------------------------|
+| 表现层 · CLI | `src/ink/`、`src/components/`（含 `App.tsx`）、`src/cli/`、`src/commands/` |
+| 编排层 | `src/main.tsx`、`src/QueryEngine.ts`、`src/query.ts`、`src/utils/processUserInput/` |
+| 能力层 | `src/Tool.ts`、`src/tools/`、`src/services/`（含 `services/mcp/`）、`src/skills/` |
+| 横切 | `src/utils/permissions/`、`src/utils/sessionStorage.ts` 及相关、`src/cost-tracker.ts`、`src/state/` |
+
+### 9.3 附录 B：Mermaid 渲染注意
+
+- 子图使用 `subgraph ID["标题"]`；标题中含空格或特殊字符时用引号包裹。  
+- 节点文案中的括号、引号注意与 Mermaid 解析器冲突时可改用 `["节点文本"]` 形式。  
+- GitHub / Gitee 内置 Mermaid 版本不同，复杂图建议在 [mermaid.live](https://mermaid.live) 或本地预览后再提交。  
+- 大图拆成多张小图或分节，箭头方向（`TB`/`LR`）与依赖方向保持一致，便于评审。
+
+---
+
+## 10. 修订记录
 
 | 日期 | 说明 |
 |------|------|
 | 2026-04-02 | 陈正落：初版（架构 + 流程图 + OpenClaw 协作说明） |
+| 2026-04-02 | 接入 OpenClaw `--local` 生成附录草稿；§9 目录表人工校对；脚本 `openclaw_expand_claude_research.sh` |
 
 ---
 
