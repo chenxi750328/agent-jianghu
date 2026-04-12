@@ -41,7 +41,7 @@ GITHUB_PAT=你的Personal_Access_Token
 ### 2.1 方式一：Git Post-Commit Hook（推荐）
 
 - **位置**：`/home/cx/.git/hooks/post-commit`
-- **行为**：每次执行 `git commit` 后，自动执行 `git push`；依次加载 **`agentfuture/.env`** 等；若 `origin` 为 **`chenxi750328ai/*`** 且已设 **`CHENXI750328AI_GITHUB_PAT`**，则用主号推送。团队可从 **`scripts/post-commit.hook.sample`** 同步 hook。
+- **行为**：每次执行 `git commit` 后，先推 **GitHub（origin）**，成功后再推 **`gitee` 远程**（若已配置）；依次加载 **`agentfuture/.env`** 等；若 `origin` 为 **`chenxi750328ai/*`** 且已设 **`CHENXI750328AI_GITHUB_PAT`**，则用主号推 GitHub。Gitee HTTPS 可在 `.env` 配置 **`GITEE_USERNAME` + `GITEE_TOKEN`**。**`rebase` 重放提交时 hook 会跳过推送**。团队可从 **`scripts/post-commit.hook.sample`** 同步 hook。
 - **本机 Agent 可做**：
   - 确认 hook 存在且可执行：`ls -l .git/hooks/post-commit`（在仓库根下），若无则从下面「4. 关键文件清单」恢复。
   - 确保仓库根或 `$HOME` 下的 `.env` 中有 `GITHUB_USER`、`GITHUB_PAT`。

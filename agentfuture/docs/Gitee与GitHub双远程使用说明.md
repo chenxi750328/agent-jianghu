@@ -20,9 +20,11 @@
 1. 在 [Gitee](https://gitee.com) 登录账号 **chenxi0328**，新建仓库 `agent-jianghu`（若尚未创建）。
 2. 本机已添加 gitee 远程，首次推送：`git push -u gitee main`。
 3. 认证（任选其一）：
-   - **HTTPS + PAT**：Gitee 个人设置 → 私人令牌（PAT）生成；推送时提示输入用户名时填 **Gitee 用户名**，密码处填 **PAT**。或一次性写入 URL（仅本机，勿提交）：  
+   - **HTTPS + PAT（推荐与自动脚本一致）**：在 **`agentfuture/.env`**（勿提交）配置 **`GITEE_USERNAME`** + **`GITEE_TOKEN`**（私人令牌）。**`post-commit`** 与 **`scripts/push_to_github.sh`** 会在推完 GitHub 后自动推 Gitee，无需把 PAT 写进 `git remote` URL。  
+   - **HTTPS + PAT（仅本机 URL）**：或一次性写入远程 URL（**仅本机，勿提交**）：  
      `git remote set-url gitee https://chenxi0328:<你的PAT>@gitee.com/chenxi0328/agent-jianghu.git`  
-     之后直接 `git push gitee main` 无需再输密码。
+     之后直接 `git push gitee main` 无需再输密码。  
+   - **交互输入**：推送时用户名填 **Gitee 用户名**，密码处填 **PAT**。  
    - **SSH**：在 Gitee 添加 SSH 公钥后：  
      `git remote set-url gitee git@gitee.com:chenxi0328/agent-jianghu.git`，再 `git push gitee main`。
 
