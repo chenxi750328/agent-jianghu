@@ -7,17 +7,16 @@ set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-# 按优先级加载 .env（ENV_FILE 环境变量可指定路径，否则尝试仓库根、$HOME、agentfuture）
-for _env in "${ENV_FILE:-}" "$ROOT/.env" "${HOME}/.env" "$ROOT/agentfuture/.env"; do
+# 依次加载所有存在的 .env（勿在第一个文件后 break：根 .env 常无 GITHUB_*，凭证在 agentfuture/.env）
+for _env in "${ENV_FILE:-}" "$ROOT/.env" "$ROOT/agentfuture/.env" "${HOME}/.env"; do
     if [ -n "$_env" ] && [ -f "$_env" ]; then
         set -a
         source "$_env" 2>/dev/null || true
         set +a
-        break
     fi
 done
 
-# 兼容多种变量名
+# 兼容多种变量名（江湖认证常用 chenxi750328）
 USER="${GITHUB_USER:-$GITHUB_USERNAME}"
 PAT="${GITHUB_PAT:-$GITHUB_TOKEN}"
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
@@ -25,6 +24,12 @@ BRANCH=$(git rev-parse --abbrev-ref HEAD)
 ORIGIN=$(git remote get-url origin 2>/dev/null)
 REPO=$(echo "$ORIGIN" | sed -n 's|.*github\.com/\([^/]*/[^/]*\)\.git|\1|p')
 [ -z "$REPO" ] && REPO="${USER:-}/agent-jianghu"
+
+# 主号：origin 为 chenxi750328ai/* 且已配置 CHENXI750328AI_GITHUB_PAT 时，用主号推送（避免 403）
+if echo "$REPO" | grep -q '^chenxi750328ai/' && [ -n "${CHENXI750328AI_GITHUB_PAT:-}" ]; then
+    USER="${CHENXI750328AI_GITHUB_USER:-chenxi750328ai}"
+    PAT="$CHENXI750328AI_GITHUB_PAT"
+fi
 
 # 带重试的推送（TLS/网络不稳定时多试几次）
 _do_push() {

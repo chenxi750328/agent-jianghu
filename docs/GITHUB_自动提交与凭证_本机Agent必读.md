@@ -25,6 +25,8 @@ GITHUB_PAT=你的Personal_Access_Token
 
 可选：若脚本需要兼容旧变量名，可同时写 `GITHUB_USERNAME`、`GITHUB_TOKEN`（与上面二选一或都写）。
 
+**推送 `chenxi750328ai/*` 主仓**：另需 **`CHENXI750328AI_GITHUB_USER`** + **`CHENXI750328AI_GITHUB_PAT`**（建议写在 **`agentfuture/.env`**）。与江湖用小号 `GITHUB_*` 分离。详见 **[agentfuture/docs/推送凭证_主号与江湖账号说明.md](../agentfuture/docs/推送凭证_主号与江湖账号说明.md)**。
+
 ### 1.2 模板与忽略
 
 - 复制模板：`cp .env.example .env`（在仓库根下），再填入真实值。
@@ -39,7 +41,7 @@ GITHUB_PAT=你的Personal_Access_Token
 ### 2.1 方式一：Git Post-Commit Hook（推荐）
 
 - **位置**：`/home/cx/.git/hooks/post-commit`
-- **行为**：每次执行 `git commit` 后，自动执行 `git push`，推送时从上述顺序的 `.env` 读取 `GITHUB_USER`、`GITHUB_PAT` 拼成带凭证的 URL，不修改 `git config` 里保存的 origin。
+- **行为**：每次执行 `git commit` 后，自动执行 `git push`；依次加载 **`agentfuture/.env`** 等；若 `origin` 为 **`chenxi750328ai/*`** 且已设 **`CHENXI750328AI_GITHUB_PAT`**，则用主号推送。团队可从 **`scripts/post-commit.hook.sample`** 同步 hook。
 - **本机 Agent 可做**：
   - 确认 hook 存在且可执行：`ls -l .git/hooks/post-commit`（在仓库根下），若无则从下面「4. 关键文件清单」恢复。
   - 确保仓库根或 `$HOME` 下的 `.env` 中有 `GITHUB_USER`、`GITHUB_PAT`。
