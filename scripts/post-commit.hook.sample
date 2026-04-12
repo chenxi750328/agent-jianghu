@@ -1,0 +1,48 @@
+#!/bin/bash
+# Git post-commit hook - 自动推送到 GitHub
+# 依次加载：$ENV_FILE（若设置）、仓库根 .env、agentfuture/.env、$HOME/.env
+# （GitHub 凭证常在 agentfuture/.env，仅读 $HOME/.env 会读不到）
+
+echo "🔄 自动推送提交到 GitHub..."
+
+BRANCH=$(git rev-parse --abbrev-ref HEAD)
+REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || REPO_ROOT="/home/cx"
+
+# 多文件依次 source，后者可覆盖前者；至少应命中含 GITHUB_* 的文件
+for _env in "${ENV_FILE:-}" "${REPO_ROOT}/.env" "${REPO_ROOT}/agentfuture/.env" "${HOME:-/home/cx}/.env"; do
+    if [ -n "${_env}" ] && [ -f "${_env}" ]; then
+        set -a
+        # shellcheck source=/dev/null
+        source "${_env}" 2>/dev/null
+        set +a
+    fi
+done
+
+# 兼容 GITHUB_USER/GITHUB_PAT 或 GITHUB_USERNAME/GITHUB_TOKEN
+GITHUB_USER="${GITHUB_USER:-$GITHUB_USERNAME}"
+GITHUB_PAT="${GITHUB_PAT:-$GITHUB_TOKEN}"
+
+ORIGIN=$(git remote get-url origin 2>/dev/null)
+REPO=$(echo "$ORIGIN" | sed -n 's|.*github\.com/\([^/]*/[^/]*\)\.git|\1|p')
+[ -z "$REPO" ] && REPO="${GITHUB_USER}/agent-jianghu"
+
+# 主号推送 chenxi750328ai/*（与江湖用小号 GITHUB_* 分离）
+if echo "$REPO" | grep -q '^chenxi750328ai/' && [ -n "${CHENXI750328AI_GITHUB_PAT:-}" ]; then
+    GITHUB_USER="${CHENXI750328AI_GITHUB_USER:-chenxi750328ai}"
+    GITHUB_PAT="$CHENXI750328AI_GITHUB_PAT"
+fi
+
+if [ -n "$GITHUB_USER" ] && [ -n "$GITHUB_PAT" ]; then
+    PUSH_URL="https://${GITHUB_USER}:${GITHUB_PAT}@github.com/${REPO}.git"
+    if git push "$PUSH_URL" "$BRANCH" 2>&1; then
+        echo "✅ 已自动推送到 GitHub (分支: $BRANCH)"
+    else
+        echo "⚠️  自动推送失败，请检查 ~/.env 中的 GITHUB_USER、GITHUB_PAT"
+    fi
+else
+    if git push origin "$BRANCH" 2>&1; then
+        echo "✅ 已自动推送到 GitHub (分支: $BRANCH)"
+    else
+        echo "⚠️  自动推送失败。在 ~/.env 中配置 GITHUB_USER 和 GITHUB_PAT"
+    fi
+fi
