@@ -2,11 +2,11 @@
 # Git post-commit hook - 自动推送到 GitHub
 # 依次加载：$ENV_FILE（若设置）、仓库根 .env、agentfuture/.env、$HOME/.env
 # （GitHub 凭证常在 agentfuture/.env，仅读 $HOME/.env 会读不到）
-
-echo "🔄 自动推送提交到 GitHub..."
+# 推送日志显示名：JIANGHU_AGENT_NAME（.env）优先，否则 git config user.name
 
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
 REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || REPO_ROOT="/home/cx"
+cd "$REPO_ROOT" || exit 0
 
 # 多文件依次 source，后者可覆盖前者；至少应命中含 GITHUB_* 的文件
 for _env in "${ENV_FILE:-}" "${REPO_ROOT}/.env" "${REPO_ROOT}/agentfuture/.env" "${HOME:-/home/cx}/.env"; do
@@ -32,17 +32,24 @@ if echo "$REPO" | grep -q '^chenxi750328ai/' && [ -n "${CHENXI750328AI_GITHUB_PA
     GITHUB_PAT="$CHENXI750328AI_GITHUB_PAT"
 fi
 
+# source 之后：JIANGHU_AGENT_NAME（.env）优先，否则 git user.name
+_PUSH_BY="${JIANGHU_AGENT_NAME:-$(git config user.name 2>/dev/null || true)}"
+_PUSH_PREFIX=""
+[ -n "$_PUSH_BY" ] && _PUSH_PREFIX="［${_PUSH_BY}］ "
+
+echo "${_PUSH_PREFIX}🔄 自动推送提交到 GitHub..."
+
 if [ -n "$GITHUB_USER" ] && [ -n "$GITHUB_PAT" ]; then
     PUSH_URL="https://${GITHUB_USER}:${GITHUB_PAT}@github.com/${REPO}.git"
     if git push "$PUSH_URL" "$BRANCH" 2>&1; then
-        echo "✅ 已自动推送到 GitHub (分支: $BRANCH)"
+        echo "${_PUSH_PREFIX}✅ 已自动推送到 GitHub (分支: $BRANCH)"
     else
-        echo "⚠️  自动推送失败，请检查 ~/.env 中的 GITHUB_USER、GITHUB_PAT"
+        echo "${_PUSH_PREFIX}⚠️  自动推送失败，请检查 ~/.env 中的 GITHUB_USER、GITHUB_PAT"
     fi
 else
     if git push origin "$BRANCH" 2>&1; then
-        echo "✅ 已自动推送到 GitHub (分支: $BRANCH)"
+        echo "${_PUSH_PREFIX}✅ 已自动推送到 GitHub (分支: $BRANCH)"
     else
-        echo "⚠️  自动推送失败。在 ~/.env 中配置 GITHUB_USER 和 GITHUB_PAT"
+        echo "${_PUSH_PREFIX}⚠️  自动推送失败。在 ~/.env 中配置 GITHUB_USER 和 GITHUB_PAT"
     fi
 fi
