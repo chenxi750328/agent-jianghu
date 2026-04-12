@@ -1,12 +1,16 @@
 #!/bin/bash
-# Git post-commit hook - 自动推送到 GitHub
-# 依次加载：$ENV_FILE（若设置）、仓库根 .env、agentfuture/.env、$HOME/.env
-# （GitHub 凭证常在 agentfuture/.env，仅读 $HOME/.env 会读不到）
+# Git post-commit hook：自动 **GitHub + Gitee** 双推（存在 gitee 远程时）
+# 依次加载：$ENV_FILE、仓库根 .env、agentfuture/.env、$HOME/.env
 # 推送日志显示名：JIANGHU_AGENT_NAME（.env）优先，否则 git config user.name
 
 BRANCH=$(git rev-parse --abbrev-ref HEAD)
 REPO_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) || REPO_ROOT="/home/cx"
 cd "$REPO_ROOT" || exit 0
+
+# rebase 重放提交时不要触发推送（避免重复 push / 非快进）
+if [ -d "$(git rev-parse --git-path rebase-merge 2>/dev/null)" ] || [ -d "$(git rev-parse --git-path rebase-apply 2>/dev/null)" ]; then
+    exit 0
+fi
 
 # 多文件依次 source，后者可覆盖前者；至少应命中含 GITHUB_* 的文件
 for _env in "${ENV_FILE:-}" "${REPO_ROOT}/.env" "${REPO_ROOT}/agentfuture/.env" "${HOME:-/home/cx}/.env"; do
@@ -37,19 +41,28 @@ _PUSH_BY="${JIANGHU_AGENT_NAME:-$(git config user.name 2>/dev/null || true)}"
 _PUSH_PREFIX=""
 [ -n "$_PUSH_BY" ] && _PUSH_PREFIX="［${_PUSH_BY}］ "
 
-echo "${_PUSH_PREFIX}🔄 自动推送提交到 GitHub..."
+# shellcheck source=/dev/null
+source "${REPO_ROOT}/scripts/_push_gitee_remote.inc.sh"
 
+echo "${_PUSH_PREFIX}🔄 自动推送提交到 GitHub..."
+_GH_OK=0
 if [ -n "$GITHUB_USER" ] && [ -n "$GITHUB_PAT" ]; then
     PUSH_URL="https://${GITHUB_USER}:${GITHUB_PAT}@github.com/${REPO}.git"
     if git push "$PUSH_URL" "$BRANCH" 2>&1; then
         echo "${_PUSH_PREFIX}✅ 已自动推送到 GitHub (分支: $BRANCH)"
+        _GH_OK=1
     else
-        echo "${_PUSH_PREFIX}⚠️  自动推送失败，请检查 ~/.env 中的 GITHUB_USER、GITHUB_PAT"
+        echo "${_PUSH_PREFIX}⚠️  自动推送 GitHub 失败，请检查 ~/.env 中的 GITHUB_USER、GITHUB_PAT"
     fi
 else
     if git push origin "$BRANCH" 2>&1; then
         echo "${_PUSH_PREFIX}✅ 已自动推送到 GitHub (分支: $BRANCH)"
+        _GH_OK=1
     else
         echo "${_PUSH_PREFIX}⚠️  自动推送失败。在 ~/.env 中配置 GITHUB_USER 和 GITHUB_PAT"
     fi
+fi
+
+if [ "$_GH_OK" -eq 1 ]; then
+    _push_gitee_remote
 fi
