@@ -24,8 +24,8 @@
 |------|------|
 | `OpenClaw安装使用与问题解决总结.md` | 安装、Gateway、通义、浏览器、常见问题 |
 | `OpenClaw访问说明.md` | Windows / WSL / SDK 访问方式 |
-| `juejin_publish_via_openclaw.py` | 经 SDK 下发掘金类任务（受模型安全策略与浏览器环境影响） |
-| `juejin_publish_article.py` | 不经过 OpenClaw 的 Playwright 发文（有显示器时备用） |
+| `tools/juejin/juejin_publish_via_openclaw.py` | 经 SDK 下发掘金类任务（受模型安全策略与浏览器环境影响） |
+| `tools/juejin/juejin_publish_article.py` | 不经过 OpenClaw 的 Playwright 发文（有显示器时备用） |
 
 ---
 
