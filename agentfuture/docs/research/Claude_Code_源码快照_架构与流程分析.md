@@ -168,7 +168,7 @@ flowchart LR
 
 1. **导出流程图**：将本文 Mermaid 粘贴到支持渲染的编辑器，或用浏览器打开 GitHub/Gitee 预览，截图插入推广材料。  
 2. **对话扩写**：向 OpenClaw 提供本文路径与章节标题，要求「在不改变架构结论的前提下补充每一层的模块清单与文件入口（仅 TS 路径）」。  
-3. **掘金/博客排版**：若有 `juejin_publish_via_openclaw.py`，可将**节选版**架构文章作为正文发布（需 `JUJIN_*` 与浏览器环境）。
+3. **掘金/博客排版**：若有 `tools/juejin/juejin_publish_via_openclaw.py`，可将**节选版**架构文章作为正文发布（需 `JUJIN_*` 与浏览器环境）。
 
 **提示词模板**（可复制给 OpenClaw）：
 
@@ -187,7 +187,7 @@ flowchart LR
 - **Gateway**：本机 **18789** 上常有**其他进程**占用且 token 与 `~/.openclaw/openclaw.json` 不一致时，会出现 `gateway token mismatch`，`openclaw agent`（未显式 `--local`）会**失败并回退嵌入式**。处理办法：① `openclaw doctor` / 统一 token；② 在**空闲端口**前台启动：`openclaw gateway run --port 18790 --token openclaw-local-dev`（与配置中 `gateway.auth.token` 保持一致），控制台 **http://127.0.0.1:18790/**；③ 若要让 CLI 走该端口，需在配置里设置 **gateway.remote**（或官方文档推荐项）指向 `ws://127.0.0.1:18790/gateway`，当前 CLI 仍可能固定连 **18789**，以 `openclaw agent` 日志中 `Gateway target` 为准。  
 - **本轮**：已在后台启动 **18790** Gateway（token 与配置一致），便于浏览器打开控制台；**文档扩写**实际通过 **`--local`** 完成，不依赖该端口上的 RPC（避免 CLI 仍指向 18789 的问题）。  
 - **一键复跑**（本地扩写附录草稿）：`bash agentfuture/scripts/openclaw_expand_claude_research.sh`  
-- **Python SDK**：需 **Python ≥3.11** 安装 `openclaw-sdk`；当前环境若为 3.10，请用 `python3.11 -m pip install openclaw-sdk` 或 conda 环境调用 `juejin_publish_via_openclaw.py` 等脚本。
+- **Python SDK**：需 **Python ≥3.11** 安装 `openclaw-sdk`；当前环境若为 3.10，请用 `python3.11 -m pip install openclaw-sdk` 或 conda 环境调用 `tools/juejin/juejin_publish_via_openclaw.py` 等脚本。
 
 ### 9.2 附录 A：模块与目录对照（供对照源码）
 

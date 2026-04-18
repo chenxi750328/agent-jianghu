@@ -1,0 +1,2 @@
+# 掘金自动发文脚本依赖（可选，仅运行 juejin_publish_article.py 时需要）
+playwright>=1.40.0
