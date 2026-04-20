@@ -17,7 +17,30 @@ import traceback
 import subprocess
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
+_AGENTFUTURE_ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(_AGENTFUTURE_ROOT))
+
+
+def _bootstrap_env_from_dotenv():
+    """启动时自动加载 agentfuture/.env，减少手工 source（当前 Shell 已 export 的变量优先生效）。"""
+    env_path = _AGENTFUTURE_ROOT / ".env"
+    if not env_path.is_file():
+        return
+    try:
+        with open(env_path, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, _, v = line.partition("=")
+                k, v = k.strip(), v.strip().strip('"').strip("'")
+                if k and k not in os.environ:
+                    os.environ[k] = v
+    except OSError:
+        pass
+
+
+_bootstrap_env_from_dotenv()
 
 from src.coordinator import UnifiedCoordinator
 
