@@ -113,8 +113,9 @@ class UnifiedCoordinator:
             token = identity_token or os.getenv("AGENT_TOKEN")
             if not identity_system.verify_id_card(agent_id, card_id=card_id, token=token):
                 raise RuntimeError(
-                    "未通过身份认证。请先完成 AI 能力测试并获取接入令牌（AGENT_TOKEN），"
-                    "再设置 AGENT_TOKEN=xxx 后运行 connect_to_jianghu.py <agent_id>。"
+                    "未通过身份认证。请在**本机**运行一次 `python3 scripts/auth_master_once.py`（或对应身份的 auth_*_once.py），"
+                    "保存打印的 AGENT_CARD_ID / AGENT_TOKEN；或查看本机 `/tmp/agentfuture_identities.json`。"
+                    "令牌由你本机身份库生成，仓库与 AI 均无法代查。然后设置 AGENT_TOKEN 再运行 connect_to_jianghu.py <agent_id>。"
                 )
             print(f"✅ 身份认证通过: {agent_id}")
         

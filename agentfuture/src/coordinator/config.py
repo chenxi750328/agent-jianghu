@@ -2,9 +2,32 @@
 """
 配置管理 - 读取和应用配置
 """
+import json
 import os
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
+
+
+def _redis_host_port_from_instances_json() -> Tuple[Optional[str], Optional[int]]:
+    """从 agentfuture/docs/instances.json 主实例读取默认 Redis（公共接入信息，可被 REDIS_* 环境变量覆盖）。"""
+    try:
+        base = Path(__file__).resolve().parent.parent.parent
+        p = base / "docs" / "instances.json"
+        if not p.is_file():
+            return None, None
+        data = json.loads(p.read_text(encoding="utf-8"))
+        insts = data.get("instances") or []
+        if not insts:
+            return None, None
+        first = insts[0]
+        h = first.get("redis_host")
+        po = first.get("redis_port")
+        port: Optional[int] = int(po) if po is not None and str(po).strip() != "" else None
+        if isinstance(h, str) and h.strip():
+            return h.strip(), port
+        return None, port
+    except Exception:
+        return None, None
 
 # 尝试导入yaml，如果不可用则使用JSON
 try:
@@ -12,7 +35,6 @@ try:
     HAS_YAML = True
 except ImportError:
     HAS_YAML = False
-    import json
 
 
 class Config:
@@ -121,11 +143,22 @@ class Config:
     def get_redis_config(self) -> Dict:
         """获取Redis配置"""
         redis_config = self.config.get("backend", {}).get("redis", {})
-        
-        # 环境变量覆盖
+        inst_host, inst_port = _redis_host_port_from_instances_json()
+
+        env_host = (os.getenv("REDIS_HOST") or "").strip()
+        env_port = (os.getenv("REDIS_PORT") or "").strip()
+
+        host = env_host or inst_host or redis_config.get("host", "localhost")
+        if env_port:
+            port = int(env_port)
+        elif inst_port is not None:
+            port = int(inst_port)
+        else:
+            port = int(redis_config.get("port", 6379))
+
         return {
-            "host": os.getenv("REDIS_HOST", redis_config.get("host", "localhost")),
-            "port": int(os.getenv("REDIS_PORT", redis_config.get("port", 6379))),
+            "host": host,
+            "port": port,
             "password": os.getenv("REDIS_PASSWORD", redis_config.get("password")),
             "db": redis_config.get("db", 0),
             "key_prefix": redis_config.get("key_prefix", "agentfuture:")
