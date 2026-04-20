@@ -22,7 +22,9 @@ sys.path.insert(0, str(ROOT))
 def run_ingest(redis_host: str) -> int:
     """消费 pending 队列，写文件并更新 recent。返回本轮处理的条数。"""
     import redis
-    r = redis.Redis(host=redis_host, port=6379, decode_responses=True)
+    pw = os.getenv("REDIS_PASSWORD", "").strip() or None
+    port = int(os.getenv("REDIS_PORT", "6379"))
+    r = redis.Redis(host=redis_host, port=port, password=pw, decode_responses=True)
     pending_key = "agentfuture:discussions:pending"
     recent_key = "agentfuture:discussions:recent"
     discussions_dir = ROOT / "shared_rag" / "discussions"

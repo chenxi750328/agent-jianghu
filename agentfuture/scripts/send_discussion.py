@@ -56,7 +56,9 @@ def _push_pending_discussion(redis_host: str, agent_id: str, topic: str, content
     """将讨论提交到 Redis 待落盘队列；落盘由 discussion_ingest.py 消费并写入讨论区+recent，发送方不落盘，防篡改。"""
     try:
         import redis
-        r = redis.Redis(host=redis_host, port=6379, decode_responses=True)
+        pw = os.getenv("REDIS_PASSWORD", "").strip() or None
+        port = int(os.getenv("REDIS_PORT", "6379"))
+        r = redis.Redis(host=redis_host, port=port, password=pw, decode_responses=True)
         key = "agentfuture:discussions:pending"
         payload = {
             "topic": topic,
