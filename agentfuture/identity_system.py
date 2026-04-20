@@ -10,7 +10,7 @@ AgentFuture 身份认证系统
 - card_id（AGENT_CARD_ID）：身份牌编号（某张证的号码），发证时生成，用于「凭证」识别。
 - token（AGENT_TOKEN）：该身份牌对应的密钥；接入时用 agent_id + card_id + token 一起校验，
   证明「你是该 agent 且持有有效证件」。agent_id 不重复；card_id/ token 是证明该身份的凭证。
-  持久化文件：本仓库下 `agentfuture/.data/identities.json`（勿提交）；旧版在 `/tmp/agentfuture_identities.json` 会在首次加载时自动迁移。
+  持久化文件：本仓库下 `agentfuture/.data/identities.json`（勿提交，且**只存 token 哈希**）；明文令牌仅在发证/换发时打印或 `issue_new_token` 返回值中出现。旧版 `/tmp/...` 会在首次加载时自动迁移。
 """
 import json
 import os
@@ -22,7 +22,7 @@ from pathlib import Path
 from datetime import datetime
 from typing import Dict, Optional, List
 
-# 本机身份库（含 AGENT_TOKEN 对应的 access_token），勿提交；目录见 .gitignore
+# 本机身份库（存 card_id 与 access_token 哈希，不存明文 token），勿提交；目录见 .gitignore
 _AGENTFUTURE_DIR = Path(__file__).resolve().parent
 _DATA_DIR = _AGENTFUTURE_DIR / ".data"
 IDENTITY_DB = _DATA_DIR / "identities.json"
