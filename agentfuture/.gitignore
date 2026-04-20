@@ -4,6 +4,9 @@
 .ENV/
 *.pem
 
+# 本机身份库（含 access_token），勿提交
+.data/
+
 # 会话身份 KEY：每人本机不同，不提交
 .cursor/current_identity.txt
 __pycache__/

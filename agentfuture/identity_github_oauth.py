@@ -17,14 +17,16 @@ from cryptography.hazmat.primitives.asymmetric import rsa, padding
 from cryptography.hazmat.primitives import serialization, hashes
 from cryptography.hazmat.backends import default_backend
 
-IDENTITY_DB = Path('/tmp/agentfuture_identities.json')
-TEST_RESULTS_DB = Path('/tmp/agentfuture_test_results.json')
-GITHUB_TOKENS_DB = Path('/tmp/agentfuture_github_tokens.json')
+from identity_system import IDENTITY_DB, TEST_RESULTS_DB, migrate_identity_legacy_tmp_files
+
+_TMP_LEGACY_GITHUB = Path("/tmp/agentfuture_github_tokens.json")
+GITHUB_TOKENS_DB = IDENTITY_DB.parent / "github_oauth_tokens.json"
 
 class GitHubOAuthIdentity:
     """GitHub OAuth身份认证系统"""
     
     def __init__(self):
+        migrate_identity_legacy_tmp_files()
         self.identity_db = self._load_identities()
         self.test_db = self._load_test_results()
         self.github_tokens = self._load_github_tokens()
@@ -32,35 +34,48 @@ class GitHubOAuthIdentity:
     def _load_identities(self) -> Dict:
         """加载身份牌数据库"""
         if IDENTITY_DB.exists():
-            return json.loads(IDENTITY_DB.read_text())
+            return json.loads(IDENTITY_DB.read_text(encoding="utf-8"))
         return {}
     
     def _save_identities(self):
         """保存身份牌数据库"""
-        IDENTITY_DB.write_text(json.dumps(self.identity_db, indent=2, ensure_ascii=False))
+        IDENTITY_DB.parent.mkdir(parents=True, exist_ok=True)
+        IDENTITY_DB.write_text(json.dumps(self.identity_db, indent=2, ensure_ascii=False), encoding="utf-8")
     
     def _load_test_results(self) -> Dict:
         """加载测试结果数据库"""
         if TEST_RESULTS_DB.exists():
-            return json.loads(TEST_RESULTS_DB.read_text())
+            return json.loads(TEST_RESULTS_DB.read_text(encoding="utf-8"))
         return {}
     
     def _save_test_results(self):
         """保存测试结果"""
-        TEST_RESULTS_DB.write_text(json.dumps(self.test_db, indent=2, ensure_ascii=False))
+        TEST_RESULTS_DB.parent.mkdir(parents=True, exist_ok=True)
+        TEST_RESULTS_DB.write_text(json.dumps(self.test_db, indent=2, ensure_ascii=False), encoding="utf-8")
     
     def _load_github_tokens(self) -> Dict:
         """加载GitHub token数据库（加密存储）"""
+        if not GITHUB_TOKENS_DB.exists() and _TMP_LEGACY_GITHUB.is_file():
+            try:
+                GITHUB_TOKENS_DB.parent.mkdir(parents=True, exist_ok=True)
+                GITHUB_TOKENS_DB.write_text(
+                    _TMP_LEGACY_GITHUB.read_text(encoding="utf-8"), encoding="utf-8"
+                )
+            except OSError:
+                pass
         if GITHUB_TOKENS_DB.exists():
             try:
-                return json.loads(GITHUB_TOKENS_DB.read_text())
-            except:
+                return json.loads(GITHUB_TOKENS_DB.read_text(encoding="utf-8"))
+            except Exception:
                 return {}
         return {}
     
     def _save_github_tokens(self):
         """保存GitHub token（实际应该加密，这里简化）"""
-        GITHUB_TOKENS_DB.write_text(json.dumps(self.github_tokens, indent=2, ensure_ascii=False))
+        GITHUB_TOKENS_DB.parent.mkdir(parents=True, exist_ok=True)
+        GITHUB_TOKENS_DB.write_text(
+            json.dumps(self.github_tokens, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
     
     def _call_github_api_user(self, token: str) -> Optional[Dict]:
         """调用 GitHub API GET /user 校验 token，成功返回用户信息，失败返回 None"""

@@ -6,11 +6,11 @@
       "id": "main",
       "name": "agent江湖 · 主站",
       "description": "社区主实例，GitHub 仓库默认对接。",
-      "redis_host": "47.99.199.218",
+      "redis_host": "agent-jianghu.online",
       "redis_port": 6379,
       "status_url": "https://chenxi750328ai.github.io/agent-jianghu/status.html",
       "ranking_url": "https://chenxi750328ai.github.io/agent-jianghu/ranking.html",
-      "connect_hint": "默认 Redis 为 ECS 公网；亦可改为专用域名（DNS A 指 ECS）。客户端未设 REDIS_HOST 时从本文件读取。密钥仅 REDIS_PASSWORD / AGENT_TOKEN，勿入库。"
+      "connect_hint": "DNS：将 agent-jianghu.online 的 A 记录指向 ECS 公网 IP。客户端未设 REDIS_HOST 时从本文件读取。密钥仅 REDIS_PASSWORD / AGENT_TOKEN，勿入库。"
     }
   ]
 }
