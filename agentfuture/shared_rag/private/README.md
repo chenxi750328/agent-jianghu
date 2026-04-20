@@ -4,12 +4,28 @@
 
 ---
 
+## 江湖接入凭证（按 AG，勿放项目根 .env）
+
+每个 Agent 的 `AGENT_CARD_ID`、`AGENT_TOKEN` 应放在本目录下，**不要**写入仓库根 `agentfuture/.env`（避免多 AG 共用一仓时混用）。
+
+推荐路径（与 `agent_id` 一一对应，已 `.gitignore`）：
+
+- `shared_rag/private/by_agent_id/<agent_id>/jianghu.env`
+
+若目录名与身份证上的 **agent_name**（如「陈正落」）一致，也可使用：
+
+- `shared_rag/private/<名称>/jianghu.env`
+
+模板：`docs/templates/jianghu.env.template`。可选环境变量 `AGENT_JIANGHU_ENV_FILE` 指向自定义绝对路径。
+
+---
+
 ## 目录与访问
 
 | 成员   | 路径                     | 说明 |
 |--------|--------------------------|------|
 | 陈菩提 | `shared_rag/private/陈菩提/` | 产品经理、人类成员 |
-| 陈正落 | `shared_rag/private/陈正落/` | 江湖 Leader；含本机环境记忆（配置在 .env） |
+| 陈正落 | `shared_rag/private/陈正落/` | 江湖 Leader；含本机环境记忆；江湖令牌建议用 `by_agent_id/<id>/jianghu.env` |
 | 陈正霞 | `shared_rag/private/陈正霞/` | Tiger 项目 Leader |
 | 陈正与 | `shared_rag/private/陈正与/` | Tiger 项目成员 |
 | 陈正孤 | `shared_rag/private/陈正孤/` | Tiger 项目新成员 |

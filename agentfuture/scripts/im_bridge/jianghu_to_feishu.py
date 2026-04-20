@@ -35,18 +35,9 @@ from feishu_client import FeishuClient
 
 
 def _load_env():
-    env_file = ROOT / ".env"
-    if not env_file.is_file():
-        return
-    with open(env_file, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, _, v = line.partition("=")
-            k, v = k.strip(), v.strip().strip('"').strip("'")
-            if k and k not in os.environ:
-                os.environ[k] = v
+    from jianghu_local_credentials import load_project_dotenv_skip_agent_secrets
+
+    load_project_dotenv_skip_agent_secrets()
 
 
 def _should_skip_topic(topic: str, prefixes: list[str]) -> bool:

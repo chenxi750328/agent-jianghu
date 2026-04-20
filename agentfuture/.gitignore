@@ -7,6 +7,10 @@
 # 本机身份库（含 access_token），勿提交
 .data/
 
+# 各 AG 江湖凭证（私有 RAG）
+shared_rag/private/by_agent_id/
+shared_rag/private/*/jianghu.env
+
 # 会话身份 KEY：每人本机不同，不提交
 .cursor/current_identity.txt
 __pycache__/

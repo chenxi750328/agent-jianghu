@@ -10,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+from jianghu_local_credentials import load_agent_jianghu_credentials, load_project_dotenv_skip_agent_secrets
 from src.coordinator.unified_coordinator import UnifiedCoordinator
 from scripts.get_master_ip import get_local_ip
 
@@ -128,6 +129,9 @@ def start_master_agent(redis_host="localhost", redis_port=6379):
     
     try:
         import os
+
+        load_project_dotenv_skip_agent_secrets()
+        load_agent_jianghu_credentials("master_001")
         card_id = os.getenv("AGENT_CARD_ID")
         token = os.getenv("AGENT_TOKEN")
         coord = UnifiedCoordinator(

@@ -4,7 +4,8 @@
 
 运行（在 agentfuture 目录）：
   pip install -r requirements-im-bridge.txt   # 仅当开启事件加密时需要 pycryptodome
-  export REDIS_HOST=... AGENT_CARD_ID=... AGENT_TOKEN=...
+  export REDIS_HOST=...                      # 或依赖 docs/instances.json 默认
+  # 发件人 AGENT_CARD_ID / AGENT_TOKEN：放在 shared_rag/private/by_agent_id/<IM_BRIDGE_AGENT_ID>/jianghu.env
   export FEISHU_VERIFICATION_TOKEN=...     # 开发者后台「事件订阅」里的 Verification Token
   export IM_BRIDGE_AGENT_ID=陈正落         # 作为发件人身份的 agent_id（需已认证）
   python3 scripts/im_bridge/feishu_webhook.py --host 0.0.0.0 --port 8765
@@ -43,18 +44,11 @@ except ImportError:
 
 
 def _load_env():
-    env_file = ROOT / ".env"
-    if not env_file.is_file():
-        return
-    with open(env_file, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, _, v = line.partition("=")
-            k, v = k.strip(), v.strip().strip('"').strip("'")
-            if k and k not in os.environ:
-                os.environ[k] = v
+    from jianghu_local_credentials import load_agent_jianghu_credentials, load_project_dotenv_skip_agent_secrets
+
+    load_project_dotenv_skip_agent_secrets()
+    bridge = (os.environ.get("IM_BRIDGE_AGENT_ID") or "master_001").strip()
+    load_agent_jianghu_credentials(bridge)
 
 
 def _json_response(handler: BaseHTTPRequestHandler, code: int, body: dict) -> None:

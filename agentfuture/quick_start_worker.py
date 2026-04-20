@@ -19,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
+from jianghu_local_credentials import load_agent_jianghu_credentials, load_project_dotenv_skip_agent_secrets
 from src.coordinator import UnifiedCoordinator
 
 
@@ -30,6 +31,8 @@ def main():
         sys.exit(1)
     
     agent_id = sys.argv[1]
+    load_project_dotenv_skip_agent_secrets()
+    load_agent_jianghu_credentials(agent_id)
     redis_host = sys.argv[2] if len(sys.argv) > 2 else os.getenv("REDIS_HOST", "172.28.29.154")
     card_id = os.getenv("AGENT_CARD_ID")
     token = os.getenv("AGENT_TOKEN")
