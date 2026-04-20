@@ -32,11 +32,15 @@ class JiangHuAgent:
     未配置或为空则任何任务都不接（只领了再立即拒绝并说明需授权）。
     """
     
-    def __init__(self, agent_id, role="Worker", redis_host="172.28.29.154", redis_port=6379):
+    def __init__(self, agent_id, role="Worker", redis_host="172.28.29.154", redis_port=None):
         self.agent_id = agent_id
         self.role = role
         self.redis_host = redis_host
-        self.redis_port = redis_port
+        self.redis_port = (
+            redis_port
+            if redis_port is not None
+            else int(os.getenv("REDIS_PORT", "6379"))
+        )
         self.coord = None
         self.running = True
         # 只接授权过的任务类型；ACCEPT_ALL_TASKS=1 或 ALLOWED_TASK_TYPES=* 表示接受任何任务
@@ -440,6 +444,7 @@ def main():
         print("用法: python connect_to_jianghu.py <agent_id> [redis_host]")
         print("示例: python connect_to_jianghu.py worker_001 172.28.29.154")
         print("身份认证: 设置环境变量 AGENT_TOKEN（发证时一次性给出）；AGENT_CARD_ID 可选")
+        print("Redis: REDIS_HOST / REDIS_PORT（默认 6379）；ECS 带密码时需 REDIS_PASSWORD")
         print("任务授权: 设置 ALLOWED_TASK_TYPES=类型1,类型2 才接对应类型任务，未设置则不接任何任务")
         print("示例: AGENT_TOKEN=xxx python connect_to_jianghu.py <agent_id> 172.28.29.154")
         sys.exit(1)
