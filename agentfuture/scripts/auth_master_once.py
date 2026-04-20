@@ -115,15 +115,26 @@ def main():
     if not card:
         print("   ❌ 发证失败")
         return 1
-    card_id = card["card_id"]
-    token = card.get("access_token", "")
+    card_id = card.get("card_id")
+    token = (card.get("access_token") or "").strip()
+    if not token and card_id:
+        new = identity_system.issue_new_token(AGENT_ID)
+        if new:
+            token = (new.get("access_token") or "").strip()
     print(f"   Card ID: {card_id}")
     if token:
         print(f"   接入令牌(仅显示一次): {token}")
     else:
-        print("   （该 Agent 已有身份牌，请使用此前保存的接入令牌）")
+        print("   （该 Agent 已有身份牌且换发失败，请手动 issue_new_token 或删库重认证）")
     jiaozi_economy.create_account(AGENT_ID)
     print("   交子账户已创建\n")
+
+    if token and card_id:
+        env_dir = _root / "shared_rag" / "private" / "by_agent_id" / AGENT_ID
+        env_dir.mkdir(parents=True, exist_ok=True)
+        jf = env_dir / "jianghu.env"
+        jf.write_text(f"AGENT_CARD_ID={card_id}\nAGENT_TOKEN={token}\n", encoding="utf-8")
+        print(f"   已写入私有凭证: {jf}\n")
 
     # 6. 输出启动命令
     print("=" * 60)
