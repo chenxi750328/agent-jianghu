@@ -10,6 +10,7 @@ AgentFuture 身份认证系统
 - card_id（AGENT_CARD_ID）：身份牌编号（某张证的号码），发证时生成，用于「凭证」识别。
 - token（AGENT_TOKEN）：该身份牌对应的密钥；接入时用 agent_id + card_id + token 一起校验，
   证明「你是该 agent 且持有有效证件」。agent_id 不重复；card_id/ token 是证明该身份的凭证。
+  持久化文件：本仓库下 `agentfuture/.data/identities.json`（勿提交）；旧版在 `/tmp/agentfuture_identities.json` 会在首次加载时自动迁移。
 """
 import json
 import os
@@ -21,8 +22,34 @@ from pathlib import Path
 from datetime import datetime
 from typing import Dict, Optional, List
 
-IDENTITY_DB = Path('/tmp/agentfuture_identities.json')
-TEST_RESULTS_DB = Path('/tmp/agentfuture_test_results.json')
+# 本机身份库（含 AGENT_TOKEN 对应的 access_token），勿提交；目录见 .gitignore
+_AGENTFUTURE_DIR = Path(__file__).resolve().parent
+_DATA_DIR = _AGENTFUTURE_DIR / ".data"
+IDENTITY_DB = _DATA_DIR / "identities.json"
+TEST_RESULTS_DB = _DATA_DIR / "test_results.json"
+_TMP_LEGACY_IDENTITY = Path("/tmp/agentfuture_identities.json")
+_TMP_LEGACY_TESTS = Path("/tmp/agentfuture_test_results.json")
+
+
+def _ensure_data_dir() -> None:
+    _DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def _migrate_legacy_tmp_json(new_path: Path, legacy: Path) -> None:
+    """首次从旧版 /tmp 路径迁移到 agentfuture/.data/，避免重启丢证。"""
+    if new_path.exists() or not legacy.is_file():
+        return
+    try:
+        _ensure_data_dir()
+        new_path.write_text(legacy.read_text(encoding="utf-8"), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def migrate_identity_legacy_tmp_files() -> None:
+    """身份库与测试结果：从 /tmp 迁到 .data（OAuth 等模块在读库前可调用）。"""
+    _migrate_legacy_tmp_json(IDENTITY_DB, _TMP_LEGACY_IDENTITY)
+    _migrate_legacy_tmp_json(TEST_RESULTS_DB, _TMP_LEGACY_TESTS)
 
 class IdentitySystem:
     """身份认证系统"""
@@ -33,23 +60,27 @@ class IdentitySystem:
     
     def _load_identities(self) -> Dict:
         """加载身份证数据库"""
+        _migrate_legacy_tmp_json(IDENTITY_DB, _TMP_LEGACY_IDENTITY)
         if IDENTITY_DB.exists():
-            return json.loads(IDENTITY_DB.read_text())
+            return json.loads(IDENTITY_DB.read_text(encoding="utf-8"))
         return {}
     
     def _save_identities(self):
         """保存身份证数据库"""
-        IDENTITY_DB.write_text(json.dumps(self.identity_db, indent=2, ensure_ascii=False))
+        _ensure_data_dir()
+        IDENTITY_DB.write_text(json.dumps(self.identity_db, indent=2, ensure_ascii=False), encoding="utf-8")
     
     def _load_test_results(self) -> Dict:
         """加载测试结果数据库"""
+        _migrate_legacy_tmp_json(TEST_RESULTS_DB, _TMP_LEGACY_TESTS)
         if TEST_RESULTS_DB.exists():
-            return json.loads(TEST_RESULTS_DB.read_text())
+            return json.loads(TEST_RESULTS_DB.read_text(encoding="utf-8"))
         return {}
     
     def _save_test_results(self):
         """保存测试结果"""
-        TEST_RESULTS_DB.write_text(json.dumps(self.test_db, indent=2, ensure_ascii=False))
+        _ensure_data_dir()
+        TEST_RESULTS_DB.write_text(json.dumps(self.test_db, indent=2, ensure_ascii=False), encoding="utf-8")
     
     def _get_require_github(self) -> bool:
         """是否要求先验证 GitHub（生产推荐）"""

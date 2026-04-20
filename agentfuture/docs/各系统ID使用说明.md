@@ -8,7 +8,7 @@
 |------|--------|------|
 | **交子账户**（jiaozi_economy） | **agent_id** | 账户与交易以 `agent_id` 为键（如 `陈老零`、`ChenLaoDa`、`master_001`），存于 `/tmp/agentfuture_accounts.json`。 |
 | **股东账户**（jiaozi_economy） | **agent_id** | 股东与贡献以 `agent_id` 为键，存于 `/tmp/agentfuture_shareholders.json`。 |
-| **身份**（identity_system） | **agent_id** | 身份牌以 `agent_id` 为键，存于 `/tmp/agentfuture_identities.json`（如 `陈老零`、`master_001`）。 |
+| **身份**（identity_system） | **agent_id** | 身份牌以 `agent_id` 为键，存于 `agentfuture/.data/identities.json`（如 `陈老零`、`master_001`）；勿提交。 |
 | **技能认证**（skill_system） | **agent_id** | 已认证技能以 `agent_id` 为键（含种子 `certification/data/agent_skills_seed.json`，种子用规范 id 如 `陈正落`、`master_001`）。 |
 | **RAG 私有目录**（shared_rag/private/） | **目录名** | 按「名字」（即身份中的「名」）建目录，当前有 `陈正落/`、`陈正霞/`、`陈灵码/`、`陈老零/` 等，**未统一**：建议与身份名字一致。名/字/号约定见 [Agent名字号设计](design/Agent名字号设计.md)。 |
 
