@@ -6,8 +6,10 @@
 
 身份认证（当前策略：不通过测试与密码认证不允许接入）：
   - 须先完成 AI 能力测试并获取接入令牌
-  - 启动时设置环境变量 AGENT_TOKEN=<发证时给的令牌>；AGENT_CARD_ID 可选（不填也能接入）
-  - 或使用一键认证: python scripts/auth_master_once.py 后按输出的启动命令执行
+  - **推荐**：将 `AGENT_CARD_ID` / `AGENT_TOKEN` 写入私有 RAG
+    `shared_rag/private/by_agent_id/<agent_id>/jianghu.env`（勿提交仓库）
+  - 项目根 `.env` 不再读取上述令牌（仅读 REDIS_PASSWORD 等机器级配置）；仍可用 Shell `export` 临时覆盖
+  - 一键认证: `python3 scripts/auth_master_once.py` 发证后，把打印内容记入上述 `jianghu.env`
 """
 import sys
 import os
@@ -22,22 +24,10 @@ sys.path.insert(0, str(_AGENTFUTURE_ROOT))
 
 
 def _bootstrap_env_from_dotenv():
-    """启动时自动加载 agentfuture/.env，减少手工 source（当前 Shell 已 export 的变量优先生效）。"""
-    env_path = _AGENTFUTURE_ROOT / ".env"
-    if not env_path.is_file():
-        return
-    try:
-        with open(env_path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                k, _, v = line.partition("=")
-                k, v = k.strip(), v.strip().strip('"').strip("'")
-                if k and k not in os.environ:
-                    os.environ[k] = v
-    except OSError:
-        pass
+    """加载 agentfuture/.env（跳过各 AG 的 CARD/TOKEN，见 jianghu_local_credentials）。"""
+    from jianghu_local_credentials import load_project_dotenv_skip_agent_secrets
+
+    load_project_dotenv_skip_agent_secrets()
 
 
 _bootstrap_env_from_dotenv()
@@ -471,14 +461,25 @@ def main():
     if len(sys.argv) < 2:
         print("用法: python connect_to_jianghu.py <agent_id> [redis_host]")
         print("示例: python connect_to_jianghu.py worker_001 172.28.29.154")
-        print("身份认证: 设置环境变量 AGENT_TOKEN（发证时一次性给出）；AGENT_CARD_ID 可选")
-        print("Redis: REDIS_HOST / REDIS_PORT（默认 6379）；ECS 带密码时需 REDIS_PASSWORD")
+        print("身份认证: 推荐 shared_rag/private/by_agent_id/<agent_id>/jianghu.env 中设置 AGENT_CARD_ID / AGENT_TOKEN")
+        print("Redis: REDIS_HOST / REDIS_PORT / REDIS_PASSWORD（放项目 .env）；勿与各 AG 令牌混写")
         print("任务授权: 设置 ALLOWED_TASK_TYPES=类型1,类型2 才接对应类型任务，未设置则不接任何任务")
-        print("示例: AGENT_TOKEN=xxx python connect_to_jianghu.py <agent_id> 172.28.29.154")
+        print("示例: python connect_to_jianghu.py worker_001")
         sys.exit(1)
     
     agent_id = sys.argv[1]
+    from jianghu_local_credentials import load_agent_jianghu_credentials
     from src.coordinator.config import get_config
+
+    cred_path = load_agent_jianghu_credentials(agent_id)
+    if cred_path:
+        print(f"📎 已加载江湖凭证: {cred_path}")
+    elif not (os.getenv("AGENT_TOKEN") or "").strip():
+        print(
+            "⚠️ 未找到本 Agent 的 jianghu.env。请在以下路径之一创建（KEY=VAL 每行）：\n"
+            f"   {_AGENTFUTURE_ROOT / 'shared_rag' / 'private' / 'by_agent_id' / agent_id / 'jianghu.env'}\n"
+            "   或身份证 agent_name 对应目录下的 jianghu.env；亦可 Shell 中 export AGENT_TOKEN。"
+        )
 
     cfg = get_config().get_redis_config()
     redis_host = (

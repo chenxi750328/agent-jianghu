@@ -13,19 +13,10 @@ sys.path.insert(0, str(ROOT))
 
 
 def _load_env_if_needed():
-    """凭证或 REDIS_HOST 未设置时，从项目根 .env 加载（陈正落已在线时可直接跑脚本，无需手动 source）。"""
-    env_file = ROOT / ".env"
-    if not env_file.is_file():
-        return
-    with open(env_file, "r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#") or "=" not in line:
-                continue
-            k, _, v = line.partition("=")
-            k, v = k.strip(), v.strip().strip('"').strip("'")
-            if k and k not in os.environ:
-                os.environ[k] = v
+    """从项目根 .env 加载机器级配置；各 AG 的 CARD/TOKEN 见 shared_rag/private/.../jianghu.env。"""
+    from jianghu_local_credentials import load_project_dotenv_skip_agent_secrets
+
+    load_project_dotenv_skip_agent_secrets()
 
 
 def get_sender_credentials(agent_id="master_001"):
@@ -85,9 +76,16 @@ def main():
     parser.add_argument("--sender", default="master_001", help="发件人 agent_id，默认 master_001")
     args = parser.parse_args()
 
+    from jianghu_local_credentials import load_agent_jianghu_credentials
+
+    load_agent_jianghu_credentials(args.sender)
     agent_id, card_id, token = get_sender_credentials(args.sender)
     if not card_id or not token:
-        print("❌ 找不到发件人凭证。设置 AGENT_CARD_ID、AGENT_TOKEN，或先完成该 agent 的认证。")
+        print(
+            "❌ 找不到发件人凭证。请在 "
+            f"`shared_rag/private/by_agent_id/{args.sender}/jianghu.env` "
+            "中设置 AGENT_CARD_ID 与 AGENT_TOKEN，或 Shell export / 先完成该 agent 认证。"
+        )
         return 1
 
     redis_host = os.environ.get("REDIS_HOST", "localhost")

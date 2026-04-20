@@ -74,7 +74,15 @@ def main():
     parser.add_argument("--loop", action="store_true", help="常驻循环，近实时落盘")
     parser.add_argument("--interval", type=float, default=10, help="常驻时轮询间隔秒数，默认 10")
     args = parser.parse_args()
-    redis_host = os.environ.get("REDIS_HOST", "localhost")
+    from jianghu_local_credentials import load_project_dotenv_skip_agent_secrets
+
+    load_project_dotenv_skip_agent_secrets()
+    try:
+        from src.coordinator.config import get_config
+
+        redis_host = (os.getenv("REDIS_HOST") or "").strip() or get_config().get_redis_config()["host"]
+    except Exception:
+        redis_host = os.environ.get("REDIS_HOST", "localhost")
 
     if args.loop:
         print(f"讨论落盘常驻（REDIS_HOST={redis_host}，间隔 {args.interval}s），Ctrl+C 退出")
