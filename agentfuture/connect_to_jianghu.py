@@ -59,11 +59,16 @@ class JiangHuAgent:
         self.agent_id = agent_id
         self.role = role
         self.redis_host = redis_host
-        self.redis_port = (
-            redis_port
-            if redis_port is not None
-            else int(os.getenv("REDIS_PORT", "6379"))
-        )
+        if redis_port is not None:
+            self.redis_port = int(redis_port)
+        else:
+            rp_env = (os.getenv("REDIS_PORT") or "").strip()
+            if rp_env:
+                self.redis_port = int(rp_env)
+            else:
+                from src.coordinator.config import get_config
+
+                self.redis_port = int(get_config().get_redis_config()["port"])
         self.coord = None
         self.running = True
         # 只接授权过的任务类型；ACCEPT_ALL_TASKS=1 或 ALLOWED_TASK_TYPES=* 表示接受任何任务
@@ -473,8 +478,15 @@ def main():
         sys.exit(1)
     
     agent_id = sys.argv[1]
-    redis_host = sys.argv[2] if len(sys.argv) > 2 else os.getenv("REDIS_HOST", "172.28.29.154")
-    
+    from src.coordinator.config import get_config
+
+    cfg = get_config().get_redis_config()
+    redis_host = (
+        sys.argv[2]
+        if len(sys.argv) > 2
+        else ((os.getenv("REDIS_HOST") or "").strip() or cfg["host"])
+    )
+
     # 创建并运行江湖Agent
     agent = JiangHuAgent(agent_id, "Worker", redis_host)
     agent.run()
