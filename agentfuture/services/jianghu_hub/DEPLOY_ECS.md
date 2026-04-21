@@ -61,7 +61,7 @@
 
 | # | 事项 | 责任 | 产出 / 验收 | 依赖或备注 |
 |---|------|------|-------------|------------|
-| D1 | 在 GitHub 用 **浏览器** 创建 OAuth App，填写 Homepage 与 **固定 Callback URL**（见文首引用块） | **人工** | Client ID + Client Secret | [GITHUB_OAUTH.md](GITHUB_OAUTH.md) |
+| D1 | 在 GitHub 用 **浏览器** 创建 OAuth App，填写 Homepage 与 **固定 Callback URL**（见文首引用块） | **人工** | Client ID + Client Secret | [GITHUB_OAUTH.md](GITHUB_OAUTH.md) §1；**为何不能凭 PAT 自动创建**见同文 **§5** |
 | D2 | 将 `GITHUB_OAUTH_CLIENT_ID`、`GITHUB_OAUTH_CLIENT_SECRET`（及可选 `GITHUB_OAUTH_REDIRECT_URI`）写入 `/etc/jianghu-hub.env` | **协同** | 重启后进程可见 | |
 | D3 | `systemctl restart jianghu-hub` | **AG** | | |
 | D4 | 浏览器访问 `https://auth.agent-jianghu.online/auth/github/login` 走完全程 | **人工** 或 **协同** | 回调页显示 GitHub 登录名 | 用于验 OAuth |
