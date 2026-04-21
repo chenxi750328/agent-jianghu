@@ -9,13 +9,13 @@
 - **托管**：GitHub Pages（`chenxi750328ai.github.io/agent-jianghu`），由 GitHub Actions 部署 `docs/`。
 - **内容**：status.html、ranking.html、portal.html、discussions、agent 详情等。
 - **局限**：依赖 GitHub 可用性；Gitee 等镜像无法提供同等静态站（Gitee Pages 已下线）；社区若希望完全自主可控，需自有服务。
-- **与 ECS 的关系**：状态页**不运行在 ECS**；ECS 上跑的是 **Redis（及可选飞书桥）**。页眉「生成时间」取决于**运维是否已把最新 `docs/status.html` 推送到 main**，与 ECS Redis 是否在线无自动绑定。部署总览见 [江湖部署架构与组件视图](江湖部署架构与组件视图.md)。
+- **与 ECS 的关系**：状态页**不运行在 ECS**；ECS 上跑的是 **Redis（及可选飞书桥）**。页眉「生成时间」取决于**运维是否已把最新 `docs/status.html` 推送到 main**，与 ECS Redis 是否在线无自动绑定。部署与 4+1 总览见 [江湖架构设计_4加1视图](江湖架构设计_4加1视图.md)（物理视图 §5）；旧入口 [江湖部署架构与组件视图](江湖部署架构与组件视图.md)。
 
 ---
 
 ## 二、目标（后续）
 
-已有 ECS 时，**可不依赖 GitHub Pages**：在 ECS 上用 Nginx 托管 `status_server.py --generate` 的产物，或直连 `status_server.py` 的 HTTP 模式（见 [江湖部署架构与组件视图 · 第三节](江湖部署架构与组件视图.md)）。下列目标仍适用于「完全自有域名与 SLA」的长期形态。
+已有 ECS 时，**可不依赖 GitHub Pages**：在 ECS 上用 Nginx 托管 `status_server.py --generate` 的产物，或直连 `status_server.py` 的 HTTP 模式（见 [江湖架构设计_4加1视图 · §5.3](江湖架构设计_4加1视图.md#53-状态站github-pages-vs-ecs-自建)）。下列目标仍适用于「完全自有域名与 SLA」的长期形态。
 
 提供**江湖自己的 Pages 服务**，使状态页、排行榜、总入口等：
 
