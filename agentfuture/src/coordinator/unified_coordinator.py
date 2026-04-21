@@ -103,22 +103,43 @@ class UnifiedCoordinator:
             _root = Path(__file__).resolve().parent.parent.parent
             if str(_root) not in sys.path:
                 sys.path.insert(0, str(_root))
-            try:
-                from identity_system import identity_system
-            except ImportError as e:
-                raise RuntimeError(
-                    "身份认证模块不可用，无法接入。请确保在 agentfuture 项目根目录运行，并安装依赖。"
-                ) from e
             card_id = identity_card_id or os.getenv("AGENT_CARD_ID")
             token = identity_token or os.getenv("AGENT_TOKEN")
-            if not identity_system.verify_id_card(agent_id, card_id=card_id, token=token):
+            if not token:
                 raise RuntimeError(
-                    "未通过身份认证。请在**本机**运行一次 `python3 scripts/auth_master_once.py`（或对应身份的 auth_*_once.py），"
-                    "并**保存终端打印**的 AGENT_CARD_ID / AGENT_TOKEN（仅当场可见）。`agentfuture/.data/identities.json` 里只有 card_id 与 token 哈希，**无法反查明文令牌**；"
-                    "若已丢失，可在 agentfuture 目录下对已有身份执行 `issue_new_token`（见 identity_system / send_discussion 内用法）换发后再设 AGENT_TOKEN。"
-                    "旧版 `/tmp/agentfuture_identities.json` 会在首次加载时自动迁移到 `.data/`。"
+                    "未提供接入令牌：请设置环境变量 AGENT_TOKEN（Hub 发证或本机身份牌密钥）。"
                 )
-            print(f"✅ 身份认证通过: {agent_id}")
+
+            hub_url = config.get_auth_service_url()
+            remote_only = config.get_auth_remote_only()
+            hub_ok = False
+            if hub_url:
+                from .auth_service_client import verify_via_auth_service
+
+                hub_ok = verify_via_auth_service(hub_url, agent_id, token)
+                if hub_ok:
+                    print(f"✅ 身份认证通过（远程 Hub）: {agent_id}")
+                elif remote_only:
+                    raise RuntimeError(
+                        f"远程认证服务未通过: {hub_url} 。请确认 Hub 已为此 agent_id 发证且 AGENT_TOKEN 为 Hub 返回的 access_token；"
+                        "或临时关闭远程-only：AGENTFUTURE_AUTH_REMOTE_ONLY=0 并配置本机 identities。"
+                    )
+
+            if not hub_ok:
+                try:
+                    from identity_system import identity_system
+                except ImportError as e:
+                    raise RuntimeError(
+                        "身份认证模块不可用，无法接入。请确保在 agentfuture 项目根目录运行，并安装依赖。"
+                    ) from e
+                if not identity_system.verify_id_card(agent_id, card_id=card_id, token=token):
+                    raise RuntimeError(
+                        "未通过身份认证。若使用 **Jianghu Hub**：在**非 Worker 机**完成考试或 admin/issue，"
+                        "将返回的 access_token 设为 AGENT_TOKEN，并设置 AGENTFUTURE_AUTH_SERVICE_URL 指向 Hub。"
+                        "若仅用本机：运行 `python3 scripts/auth_master_once.py`（或对应 auth_*_once.py），"
+                        "并保存 AGENT_CARD_ID / AGENT_TOKEN；`agentfuture/.data/identities.json` 仅存哈希。"
+                    )
+                print(f"✅ 身份认证通过（本机身份库）: {agent_id}")
         
         # 游客标记：豁免列表接入者仅允许只读，禁止领任务/发消息/完成任务等
         self._is_guest = (agent_id in config.get_identity_exempt_agent_ids())

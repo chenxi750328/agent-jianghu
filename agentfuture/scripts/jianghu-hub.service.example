@@ -1,0 +1,29 @@
+# 示例：systemd 常驻 Jianghu Hub（复制到 /etc/systemd/system/jianghu-hub.service 后修改路径与用户）
+# 公网入口由 Nginx 提供：https://auth.agent-jianghu.online（见 scripts/nginx-jianghu-auth.conf.example）
+#
+# sudo install -m 600 jianghu-hub.env /etc/jianghu-hub.env
+# sudo cp jianghu-hub.service.example /etc/systemd/system/jianghu-hub.service
+# sudo systemctl daemon-reload && sudo systemctl enable --now jianghu-hub
+
+[Unit]
+Description=Jianghu Hub (auth + governance PoC)
+After=network.target redis.service
+Wants=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+# WorkingDirectory = 含 services/jianghu_hub 的 agentfuture 仓库根目录（与 uvicorn --app-dir 一致）
+WorkingDirectory=/opt/agentfuture
+EnvironmentFile=-/etc/jianghu-hub.env
+ExecStart=/opt/agentfuture/.venv-hub/bin/uvicorn services.jianghu_hub.app:app --host 127.0.0.1 --port 8765 --app-dir /opt/agentfuture
+Restart=on-failure
+RestartSec=5
+
+# 硬ening（按需取消注释）
+# NoNewPrivileges=true
+# PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
