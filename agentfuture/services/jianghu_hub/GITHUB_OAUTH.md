@@ -40,9 +40,29 @@ GITHUB_OAUTH_CLIENT_SECRET='ghp_或_github_生成的_secret'
 
 | 现象 | 处理 |
 |------|------|
-| `redirect_uri` 不匹配 | GitHub App 里回调 URL 必须与 `GITHUB_OAUTH_REDIRECT_URI` 及 Nginx `server_name` 完全一致（含 https）。 |
+| `redirect_uri` 不匹配 | **OAuth App** 里回调 URL 必须与 `GITHUB_OAUTH_REDIRECT_URI` 及 Nginx `server_name` 完全一致（含 https）。 |
 | 502 token exchange | 查 ECS 出站是否可访问 `github.com`；Client Secret 是否正确。 |
 | 400 invalid state | 10 分钟内完成授权；同一 state 只能用一次。 |
+
+## 5. 常见问题：有 Personal Access Token（GITHUB_TOKEN），为何不能自动搞定 OAuth App？
+
+### 5.1 GitHub 产品上就没有这条 API（针对「经典 OAuth App」）
+
+江湖 Hub 用的是 GitHub 文档里的 **OAuth App**（`github.com/settings/developers` 里创建的那种）。对这类应用，GitHub **不提供**「用 REST/GraphQL **创建** OAuth App 或 **修改** Homepage / Authorization callback URL」的公开稳定接口；注册与改回调 **必须在网页里完成**。社区讨论与官方文档侧的重点也是：**先有应用登记，再用 API 管 token/授权**，而不是反过来用 token 去造应用。
+
+因此：**即使用户有一个很强的 PAT**，也**不能**靠「调 GitHub API」替代人类在设置页里点 **New OAuth App**、填回调 URL——**不是权限不够，是接口不存在（或不对 OAuth App 开放）**。
+
+### 5.2 PAT 本来也不是干这个的
+
+常见 PAT 权限面向 **仓库、Issues、Actions** 等；**不等于**「代账号注册第三方 OAuth 应用」这种高危操作。即便未来 GitHub 增加能力，也会单独设计 scope 与审计，而不会默认让任意 `repo` token 去改 OAuth 应用登记。
+
+### 5.3 对话里的「我」有没有你的 Token？
+
+当前 Cursor/Agent **默认拿不到**你本机或 CI 里的 `GITHUB_TOKEN`，除非你在环境里显式配置且该会话被授权读取。**不能**假设「模型自带 GitHub 管理员权限」。
+
+### 5.4 若你们坚持「基础设施即代码」
+
+可选路线是改用 **GitHub App**（与「OAuth App」是两条产品线）：组织下有时可通过 API/Provisioning 管理 **GitHub App** 的安装与密钥，但 **授权模型、回调、与 Hub 现有代码的对接都要改设计**，不等于把现在的 OAuth App 用 PAT 一键配好。
 
 ---
 
