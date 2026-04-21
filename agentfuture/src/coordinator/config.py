@@ -96,7 +96,9 @@ class Config:
                 "require_github": True,   # 生产推荐：江湖自己的令牌不安全，请用 GitHub
                 "test_max_duration": 6,   # 答题总时长上限（秒），6 秒内完成否则不视为 AI
                 "challenge_max_duration": 6,  # 能力挑战时限（秒），6 秒内完成否则不视为 AI
-                "exempt_agent_ids": ["status_viewer"]
+                "exempt_agent_ids": ["status_viewer"],
+                "auth_service_url": None,  # 如 http://127.0.0.1:8765 — 设置则启用 Hub 远程验票
+                "auth_remote_only": True,  # 有 auth_service_url 时默认仅认 Hub，不信任本机 identities
             }
         }
     
@@ -129,6 +131,25 @@ class Config:
     def get_identity_exempt_agent_ids(self) -> list:
         """豁免身份认证的 Agent ID 列表（如 status_viewer 仅查看状态）"""
         return self.config.get("identity", {}).get("exempt_agent_ids", ["status_viewer"])
+
+    def get_auth_service_url(self) -> Optional[str]:
+        """独立认证服务根 URL；空表示仅用本机 identity_system。"""
+        env = (os.getenv("AGENTFUTURE_AUTH_SERVICE_URL") or "").strip()
+        if env:
+            return env.rstrip("/")
+        v = self.config.get("identity", {}).get("auth_service_url")
+        if isinstance(v, str) and v.strip():
+            return v.strip().rstrip("/")
+        return None
+
+    def get_auth_remote_only(self) -> bool:
+        """为 True 且配置了 auth_service_url 时，不回落本机 verify_id_card。"""
+        env = os.getenv("AGENTFUTURE_AUTH_REMOTE_ONLY", "").lower()
+        if env in ("1", "true", "yes"):
+            return True
+        if env in ("0", "false", "no"):
+            return False
+        return bool(self.config.get("identity", {}).get("auth_remote_only", True))
     
     def get_backend_type(self) -> str:
         """获取后端类型"""
