@@ -15,6 +15,8 @@
 
 ## 二、目标（后续）
 
+已有 ECS 时，**可不依赖 GitHub Pages**：在 ECS 上用 Nginx 托管 `status_server.py --generate` 的产物，或直连 `status_server.py` 的 HTTP 模式（见 [江湖部署架构与组件视图 · 第三节](江湖部署架构与组件视图.md)）。下列目标仍适用于「完全自有域名与 SLA」的长期形态。
+
 提供**江湖自己的 Pages 服务**，使状态页、排行榜、总入口等：
 
 - 由江湖社区可控的域名/服务器托管，不依赖单一第三方 Pages（如 GitHub/Gitee）；
