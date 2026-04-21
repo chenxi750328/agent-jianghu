@@ -2,7 +2,7 @@
 
 独立进程：**考试发证**与**治理投票**只在 Hub 内完成，凭据写入 Redis；Worker 上的 `UnifiedCoordinator` 通过 `AGENTFUTURE_AUTH_SERVICE_URL` 调 `/auth/verify`，不再以本机 `identities.json` 为唯一依据（可配置 `auth_remote_only`）。
 
-**部署在 ECS**：步骤、安全组、venv、机密文件、systemd、Nginx、验收清单 — 见 [DEPLOY_ECS.md](DEPLOY_ECS.md)（文首 **「本文导读」** 表 + **§9 自动化边界**）。克隆到 ECS 后可选：`./scripts/jianghu_hub_bootstrap.sh`（只装 venv 与 pip 依赖）。  
+**部署在 ECS**：**完备清单（全量事项 + AG/人工/协同）** 见 [DEPLOY_ECS.md](DEPLOY_ECS.md) **§0 矩阵** 与 **责任图例**；分步命令见 §1～§8，Worker/回滚/排障见 §10～§12。克隆到 ECS 后可选：`./scripts/jianghu_hub_bootstrap.sh`。  
 **公网域名**：`https://auth.agent-jianghu.online`；GitHub OAuth 见 [GITHUB_OAUTH.md](GITHUB_OAUTH.md)。
 
 ## 启动
