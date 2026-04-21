@@ -92,14 +92,24 @@ def get_ops_status(redis_host: str = "localhost"):
         out["redis_status"] = "error"
         errors.append("Redis: " + str(e)[:80])
 
-    # 协调器进程（pgrep -f unified_coordinator）
+    # 江湖「协调器」类常驻进程：历史上曾单独跑 unified_coordinator.py；当前接入多为
+    # connect_to_jianghu.py / start_agent_jianghu.py（内嵌 UnifiedCoordinator）。在**本机**任命中其一即视为运行中。
+    # 注意：若在仅跑一次性生成脚本的 CI 上采样，此处通常为未运行，不代表生产无 Agent。
     try:
-        ret = subprocess.run(
-            ["pgrep", "-f", "unified_coordinator.py"],
-            capture_output=True,
-            timeout=2,
-        )
-        out["coordinator_status"] = "running" if (ret.returncode == 0 and ret.stdout.strip()) else "stopped"
+        out["coordinator_status"] = "stopped"
+        for pattern in (
+            "unified_coordinator.py",
+            "connect_to_jianghu.py",
+            "start_agent_jianghu.py",
+        ):
+            ret = subprocess.run(
+                ["pgrep", "-f", pattern],
+                capture_output=True,
+                timeout=2,
+            )
+            if ret.returncode == 0 and (ret.stdout or b"").strip():
+                out["coordinator_status"] = "running"
+                break
     except Exception:
         out["coordinator_status"] = "unknown"
 
