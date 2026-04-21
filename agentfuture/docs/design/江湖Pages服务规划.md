@@ -9,6 +9,7 @@
 - **托管**：GitHub Pages（`chenxi750328ai.github.io/agent-jianghu`），由 GitHub Actions 部署 `docs/`。
 - **内容**：status.html、ranking.html、portal.html、discussions、agent 详情等。
 - **局限**：依赖 GitHub 可用性；Gitee 等镜像无法提供同等静态站（Gitee Pages 已下线）；社区若希望完全自主可控，需自有服务。
+- **与 ECS 的关系**：状态页**不运行在 ECS**；ECS 上跑的是 **Redis（及可选飞书桥）**。页眉「生成时间」取决于**运维是否已把最新 `docs/status.html` 推送到 main**，与 ECS Redis 是否在线无自动绑定。部署总览见 [江湖部署架构与组件视图](江湖部署架构与组件视图.md)。
 
 ---
 
