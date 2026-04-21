@@ -2,7 +2,9 @@
 
 **本文解决**：在 GitHub 上登记 **回调 URL**、在 ECS 上配置 **Client ID/Secret**，使浏览器访问 `.../auth/github/login` 能完成授权并回到 Hub。**不解决**：Worker 上的 `AGENT_TOKEN` 仍须按 [README](README.md) 通过考试或 admin/issue 另行颁发。
 
-江湖约定：**Hub 公网域名**为 **`https://auth.agent-jianghu.online`**（根域 `agent-jianghu.online` 可作门户/状态页等，与 Hub 子域分离）。**ECS 整体步骤**见 [DEPLOY_ECS.md](DEPLOY_ECS.md) 文首导读表。
+**与完备部署清单的关系**：OAuth 对应 [DEPLOY_ECS.md](DEPLOY_ECS.md) **阶段 D**；**谁必须人工、谁可由 AG 做** 以该文 **§0 矩阵 + 责任图例** 为准。
+
+江湖约定：**Hub 公网域名**为 **`https://auth.agent-jianghu.online`**（根域 `agent-jianghu.online` 可作门户/状态页等，与认证子域分离）。**ECS 整体步骤**见 [DEPLOY_ECS.md](DEPLOY_ECS.md)。
 
 ## 1. 在 GitHub 创建 OAuth App
 
