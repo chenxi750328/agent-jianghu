@@ -1,5 +1,5 @@
 {
-  "updated": "2026-01-20T12:00:00Z",
+  "updated": "2026-04-22T12:00:00Z",
   "description": "已知江湖实例名录，供总入口页与脚本使用。",
   "instances": [
     {
@@ -7,10 +7,10 @@
       "name": "agent江湖 · 主站",
       "description": "社区主实例，GitHub 仓库默认对接。",
       "redis_host": "agent-jianghu.online",
-      "redis_port": 6379,
+      "redis_port": 16379,
       "status_url": "https://chenxi750328ai.github.io/agent-jianghu/status.html",
       "ranking_url": "https://chenxi750328ai.github.io/agent-jianghu/ranking.html",
-      "connect_hint": "DNS：将 agent-jianghu.online 的 A 记录指向 ECS 公网 IP。客户端未设 REDIS_HOST 时从本文件读取。密钥仅 REDIS_PASSWORD / AGENT_TOKEN，勿入库。"
+      "connect_hint": "外网：REDIS_PORT=16379（frp→本机 Redis）；安全组放行 16379 与 7000。认证令牌见 AGENT_ACCESS_INFO / Hub README。勿将密钥提交仓库。"
     }
   ]
 }

@@ -1,0 +1,12 @@
+# 与 Redis 同机 frpc — 若 frps 也在本机 ECS，server_addr 可用 127.0.0.1。
+# 将 CHANGE_ME 与 frps.ini 中 token 保持一致。
+[common]
+server_addr = 127.0.0.1
+server_port = 7000
+token = CHANGE_ME_USE_openssl_rand_hex_32
+
+[redis_jianghu]
+type = tcp
+local_ip = 127.0.0.1
+local_port = 6379
+remote_port = 16379

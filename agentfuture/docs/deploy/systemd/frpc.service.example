@@ -1,0 +1,13 @@
+[Unit]
+Description=frp client (tunnel local Redis to frps)
+After=network-online.target redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/opt/frp/frpc -c /etc/frp/frpc.ini
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
