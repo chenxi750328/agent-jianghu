@@ -2,7 +2,7 @@
 """
 通过 GitHub API 更新 docs/status.html、agents.json、tasks.json，不依赖 git push。
 适用于本机 git push 因 TLS/网络失败时，用 API 直接更新文件，实现状态页刷新自动化。
-需要：GITHUB_TOKEN 或 GITHUB_PAT（repo 权限），可从仓库根或 $HOME 的 .env 读取。
+需要：**CHENXI750328AI_GITHUB_PAT**（主仓库写权限）或 GITHUB_TOKEN / GITHUB_PAT（repo）。可通过环境变量 **ENV_FILE** 指向含上述密钥的 `.env`（见 systemd 示例）。
 用法：cd agentfuture && python3 scripts/update_status_via_github_api.py
 """
 import os
@@ -50,7 +50,14 @@ def load_dotenv():
 
 def get_token():
     env = load_dotenv()
-    return env.get("GITHUB_TOKEN") or env.get("GITHUB_PAT") or os.environ.get("GITHUB_TOKEN") or os.environ.get("GITHUB_PAT")
+    return (
+        os.environ.get("CHENXI750328AI_GITHUB_PAT")
+        or env.get("CHENXI750328AI_GITHUB_PAT")
+        or env.get("GITHUB_TOKEN")
+        or env.get("GITHUB_PAT")
+        or os.environ.get("GITHUB_TOKEN")
+        or os.environ.get("GITHUB_PAT")
+    )
 
 
 def api_request(url, token, method="GET", data=None, retries=3):
@@ -109,7 +116,7 @@ def put_file(token, path, content_text, message):
 def main():
     token = get_token()
     if not token:
-        print("❌ 未找到 GITHUB_TOKEN/GITHUB_PAT（.env 或环境变量）")
+        print("❌ 未找到 CHENXI750328AI_GITHUB_PAT 或 GITHUB_TOKEN/GITHUB_PAT（.env 或环境变量）")
         sys.exit(1)
 
     # 0) 本机即 master：打一次 master_001 心跳，使状态页显示 master 在线
