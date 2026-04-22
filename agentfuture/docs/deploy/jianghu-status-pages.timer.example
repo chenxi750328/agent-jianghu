@@ -4,7 +4,7 @@ Description=Periodic refresh of GitHub Pages status (docs/status.html)
 
 [Timer]
 OnBootSec=3min
-OnUnitActiveSec=5min
+OnUnitActiveSec=1min
 AccuracySec=1min
 Persistent=true
 Unit=jianghu-status-pages.service
