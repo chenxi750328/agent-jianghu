@@ -2,7 +2,8 @@
 """
 Jianghu Hub — 独立认证与治理投票（PoC）
 
-- 考试挑战与发证仅在服务端；凭据存 Redis，Worker 无法改本机文件冒充。
+- 正式接入：`POST /auth/exam/register` 起走 **identity_system** 与 `management_tools` 一致的 **系统分配 agent_id** 链；凭据同步写入 Redis 供远程验票。
+- 旧版「自填 agent_id + pepper」exam 默认关闭，仅当 `JIANGHU_HUB_ALLOW_LEGACY_SELF_ASSIGN_EXAM=1` 时可用。
 - 治理：提案 + 投票，键与协作任务队列隔离。
 
 运行（在 agentfuture 目录）::
@@ -81,6 +82,14 @@ def verify_agent_token(r: Any, agent_id: str, token: str) -> bool:
     return bool(want) and secrets.compare_digest(want, _hash_token(token))
 
 
+def _legacy_self_assign_exam_enabled() -> bool:
+    return os.getenv("JIANGHU_HUB_ALLOW_LEGACY_SELF_ASSIGN_EXAM", "").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+
+
 def _github_oauth_config() -> Tuple[str, str, str]:
     cid = os.getenv("GITHUB_OAUTH_CLIENT_ID", "").strip()
     csec = os.getenv("GITHUB_OAUTH_CLIENT_SECRET", "").strip()
@@ -103,6 +112,30 @@ class ExamSubmitBody(BaseModel):
     agent_id: str
     nonce: str
     response: str = Field(..., description="SHA256(nonce|agent_id|pepper).hexdigest()[:32]")
+
+
+class ExamRegisterBody(BaseModel):
+    agent_name: str = Field(..., min_length=1, description="展示名；agent_id 由 identity_system 分配")
+    github_username: Optional[str] = None
+    github_token: Optional[str] = None
+
+
+class ExamAnswerBody(BaseModel):
+    test_id: str
+    question_id: str
+    answer: str
+
+
+class ExamEvaluateBody(BaseModel):
+    test_id: str
+
+
+class ExamCapabilityBody(BaseModel):
+    test_id: str
+    response: str = Field(
+        ...,
+        description="SHA256(challenge+test_id+agent_id).hex()，与 management_tools evaluate 链一致",
+    )
 
 
 class AdminIssueBody(BaseModel):
@@ -223,8 +256,8 @@ def github_callback(
     return HTMLResponse(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>GitHub 已验证</title></head><body>"
         f"<h1>GitHub 已验证</h1><p>用户：<b>{safe_login}</b>（id {gid}）</p>"
-        "<p>请继续：盟主/运维通过 <code>/auth/exam/submit</code> 或 <code>/auth/admin/issue</code> "
-        "为该 agent 颁发 <code>AGENT_TOKEN</code>；Worker 设置 "
+        "<p>请继续：走 <code>POST /auth/exam/register</code> → answer → evaluate → capability，"
+        "或使用 <code>/auth/admin/issue</code>；Worker 设置 "
         f"<code>AGENTFUTURE_AUTH_SERVICE_URL={auth_public_base}</code>。</p>"
         f"<p><a href=\"{auth_public_base}/docs\">OpenAPI 文档</a></p>"
         "</body></html>"
@@ -240,12 +273,150 @@ def auth_verify(body: VerifyBody):
     raise HTTPException(status_code=401, detail="invalid or expired credential")
 
 
+@app.post("/auth/exam/register")
+def exam_register(body: ExamRegisterBody):
+    """
+    注册测试：由 **identity_system.generate_test** 分配全局唯一 **agent_id**（与 management_tools / 各系统 ID 说明一致）。
+    后续：`/auth/exam/answer` → `/auth/exam/evaluate` → `/auth/exam/capability`。
+    """
+    try:
+        from . import identity_bridge
+
+        idsys = identity_bridge.get_identity_system()
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    out = idsys.generate_test(
+        body.agent_name.strip(),
+        github_username=(body.github_username or None),
+        github_token=(body.github_token or None),
+    )
+    if out.get("error"):
+        raise HTTPException(status_code=400, detail=out["error"])
+    questions = out.get("questions") or []
+    return {
+        "ok": True,
+        "test_id": out["test_id"],
+        "agent_id": out["agent_id"],
+        "agent_name": out.get("agent_name"),
+        "questions": questions,
+        "next": ["POST /auth/exam/answer per question", "POST /auth/exam/evaluate", "POST /auth/exam/capability"],
+    }
+
+
+@app.post("/auth/exam/answer")
+def exam_answer(body: ExamAnswerBody):
+    """提交笔试单题答案（与 management_tools submit_answer 一致）。"""
+    try:
+        from . import identity_bridge
+
+        idsys = identity_bridge.get_identity_system()
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    ok = idsys.submit_answer(body.test_id, body.question_id, body.answer)
+    if not ok:
+        raise HTTPException(status_code=400, detail="submit_answer failed (unknown test_id, wrong status, or empty)")
+    return {"ok": True, "test_id": body.test_id, "question_id": body.question_id}
+
+
+@app.post("/auth/exam/evaluate")
+def exam_evaluate(body: ExamEvaluateBody):
+    """
+    评估笔试；若通过则返回 **能力挑战** 江湖语串（须客户端解析并限时提交 `/auth/exam/capability`）。
+    """
+    try:
+        from . import identity_bridge
+
+        idsys = identity_bridge.get_identity_system()
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    result = idsys.evaluate_test(body.test_id)
+    if result.get("error"):
+        raise HTTPException(status_code=404, detail=result["error"])
+    if not result.get("passed"):
+        return {
+            "ok": True,
+            "passed": False,
+            "test_id": body.test_id,
+            "score": result.get("score"),
+            "max_score": result.get("max_score"),
+            "percentage": result.get("percentage"),
+            "timeout": result.get("timeout"),
+        }
+    test = idsys.get_test(body.test_id)
+    if not test:
+        raise HTTPException(status_code=404, detail="test not found")
+    agent_id = test.get("agent_id")
+    ch = idsys.request_capability_challenge(body.test_id, agent_id)
+    if not ch:
+        raise HTTPException(status_code=500, detail="capability challenge unavailable")
+    return {
+        "ok": True,
+        "passed": True,
+        "test_id": body.test_id,
+        "agent_id": agent_id,
+        "need_capability": True,
+        "challenge_jianghu": ch.get("challenge_jianghu"),
+        "expires_in": ch.get("expires_in"),
+        "algorithm": "response = SHA256(challenge + test_id + agent_id).hex() where challenge from parsing challenge_jianghu",
+    }
+
+
+@app.post("/auth/exam/capability")
+def exam_capability(body: ExamCapabilityBody):
+    """提交能力挑战应答；通过后 **issue_id_card**、写 Hub Redis 凭据；可选创建交子账户。"""
+    try:
+        from . import identity_bridge
+
+        idsys = identity_bridge.get_identity_system()
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    test = idsys.get_test(body.test_id)
+    if not test:
+        raise HTTPException(status_code=404, detail="test not found")
+    agent_id = test.get("agent_id")
+    agent_name = test.get("agent_name") or agent_id
+    cap = idsys.submit_capability_response(body.test_id, agent_id, body.response)
+    if not cap.get("ok"):
+        raise HTTPException(status_code=400, detail=cap.get("error", "capability failed"))
+    card = idsys.issue_id_card(agent_id, agent_name, body.test_id)
+    if not card:
+        raise HTTPException(status_code=400, detail="issue_id_card failed (check test passed + capability)")
+    token = card.get("access_token")
+    if not token:
+        raise HTTPException(
+            status_code=409,
+            detail="identity already exists for this agent_id; no new token issued",
+        )
+    try:
+        from jiaozi_economy import jiaozi_economy
+
+        jiaozi_economy.create_account(agent_id)
+    except Exception:
+        pass
+    r = connect()
+    _store_credential(r, agent_id, token)
+    return {
+        "ok": True,
+        "agent_id": agent_id,
+        "agent_name": agent_name,
+        "card_id": card.get("card_id"),
+        "ability_level": card.get("ability_level"),
+        "access_token": token,
+        "hint": "Set AGENT_TOKEN; AGENTFUTURE_AUTH_SERVICE_URL=https://auth.agent-jianghu.online",
+    }
+
+
 @app.get("/auth/exam/challenge")
 def exam_challenge(agent_id: str = Query(..., min_length=1)):
     """
-    第一步：领取 nonce。应答须在服务端用 JIANGHU_HUB_EXAM_PEPPER 计算，
-    由操作者在**非 Worker 机**完成 submit，再把 token 配给 Worker。
+    [已弃用] 自填 agent_id + pepper 的旧流程。默认关闭；设 JIANGHU_HUB_ALLOW_LEGACY_SELF_ASSIGN_EXAM=1 开启。
     """
+    if not _legacy_self_assign_exam_enabled():
+        raise HTTPException(
+            status_code=410,
+            detail="deprecated: use POST /auth/exam/register for system-assigned agent_id; "
+            "or set JIANGHU_HUB_ALLOW_LEGACY_SELF_ASSIGN_EXAM=1 for legacy pepper exam",
+        )
     r = connect()
     nonce = secrets.token_hex(16)
     r.setex(key_hub(f"exam:nonce:{nonce}"), 600, agent_id)
@@ -259,7 +430,13 @@ def exam_challenge(agent_id: str = Query(..., min_length=1)):
 
 @app.post("/auth/exam/submit")
 def exam_submit(body: ExamSubmitBody):
-    """第二步：校验应答后发证（明文 token 仅返回一次）。"""
+    """[已弃用] 旧 pepper 发证；默认关闭，见 GET /auth/exam/challenge。"""
+    if not _legacy_self_assign_exam_enabled():
+        raise HTTPException(
+            status_code=410,
+            detail="deprecated: use POST /auth/exam/register … /auth/exam/capability; "
+            "or set JIANGHU_HUB_ALLOW_LEGACY_SELF_ASSIGN_EXAM=1",
+        )
     r = connect()
     keyn = key_hub(f"exam:nonce:{body.nonce}")
     aid = r.get(keyn)

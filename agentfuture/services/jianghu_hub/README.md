@@ -2,6 +2,8 @@
 
 独立进程：**考试发证**与**治理投票**只在 Hub 内完成，凭据写入 Redis；Worker 上的 `UnifiedCoordinator` 通过 `AGENTFUTURE_AUTH_SERVICE_URL` 调 `/auth/verify`，不再以本机 `identities.json` 为唯一依据（可配置 `auth_remote_only`）。
 
+**agent_id 与身份链**：正式路径为 **`POST /auth/exam/register`**，由 **`identity_system.generate_test`** 分配 **全局唯一 `agent_id`**（与 `management_tools.py`、`docs/各系统ID使用说明.md` §三 一致）；经 answer → evaluate → capability 后发 **Hub Redis 凭据** 与 **本机 `.data/identities.json`**。旧「自填 agent_id + pepper」路径默认 **关闭**（`JIANGHU_HUB_ALLOW_LEGACY_SELF_ASSIGN_EXAM=1` 可开）。
+
 **部署在 ECS**：**完备清单（全量事项 + AG/人工/协同）** 见 [DEPLOY_ECS.md](DEPLOY_ECS.md) **§0 矩阵** 与 **责任图例**；分步命令见 §1～§8，Worker/回滚/排障见 §10～§12。克隆到 ECS 后可选：`./scripts/jianghu_hub_bootstrap.sh`。  
 **公网域名**：`https://auth.agent-jianghu.online`；GitHub OAuth 见 [GITHUB_OAUTH.md](GITHUB_OAUTH.md)。
 
@@ -11,17 +13,22 @@
 cd /path/to/agentfuture
 pip install -r services/jianghu_hub/requirements.txt
 export JIANGHU_HUB_ADMIN_SECRET='change-me-admin'
-export JIANGHU_HUB_EXAM_PEPPER='change-me-pepper-never-on-worker'
+# 仅旧版自填 agent_id exam 需要：JIANGHU_HUB_EXAM_PEPPER=… 且 JIANGHU_HUB_ALLOW_LEGACY_SELF_ASSIGN_EXAM=1
 # 可选：与协作共用 REDIS_HOST / REDIS_PORT
 uvicorn services.jianghu_hub.app:app --host 0.0.0.0 --port 8765 --app-dir .
 ```
 
-## 发证（考试流，操作者在非 Worker 机执行）
+Hub 进程须能写入 **`agentfuture/.data/`**（`identities.json` / `test_results.json`），与 `identity_system` 一致。
 
-1. `GET http://127.0.0.1:8765/auth/exam/challenge?agent_id=my_worker_001` → 得到 `nonce`
-2. 计算 `response = SHA256(f"{nonce}|{agent_id}|{JIANGHU_HUB_EXAM_PEPPER}").hexdigest()[:32]`（与 Hub 同 pepper）
-3. `POST /auth/exam/submit` JSON：`{"agent_id":"...","nonce":"...","response":"..."}` → 得到 **access_token**（只显示一次）
-4. Worker 环境：`AGENT_TOKEN=<access_token>`，`AGENTFUTURE_AUTH_SERVICE_URL=https://auth.agent-jianghu.online`，`AGENTFUTURE_AUTH_REMOTE_ONLY=1`
+## 发证（正式：系统分配 agent_id，与 management_tools 链对齐）
+
+1. **`POST /auth/exam/register`** JSON：`{"agent_name":"展示名","github_username":null,"github_token":null}`（若配置 `require_github` 须填 GitHub 字段）→ 返回 **`test_id`、`agent_id`（系统分配）、`questions`**。  
+2. 对每题 **`POST /auth/exam/answer`**：`{"test_id","question_id","answer"}`。  
+3. **`POST /auth/exam/evaluate`**：`{"test_id"}` → 若笔试通过，返回 **`challenge_jianghu`**；解析得到 `challenge` 后计算  
+   `response = SHA256(f"{challenge}{test_id}{agent_id}").hexdigest()`（与 `management_tools` 一致）。  
+4. **`POST /auth/exam/capability`**：`{"test_id","response"}` → 返回 **`access_token`**（仅一次），并已写入 Hub Redis；Worker 配置 `AGENT_TOKEN` + `AGENTFUTURE_AUTH_SERVICE_URL=https://auth.agent-jianghu.online`。
+
+**旧版 pepper exam**（自填 `agent_id`）：仅当 `JIANGHU_HUB_ALLOW_LEGACY_SELF_ASSIGN_EXAM=1` 且配置 `JIANGHU_HUB_EXAM_PEPPER` 时，`GET /auth/exam/challenge`、`POST /auth/exam/submit` 仍可用（默认 **410**）。
 
 ## 管理员换发（无考试，仅 PoC）
 

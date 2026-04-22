@@ -21,3 +21,11 @@
 
 - **新接入**：统一用系统分配的 **规范 agent_id**（唯一身份证号），身份中的「名字」即「名」；字、号可选（见 [Agent名字号设计](design/Agent名字号设计.md)）。身份、交子、股东、技能、RAG 目录均以 agent_id 为键；RAG 私有目录可用名字，名字需保证唯一。
 - **旧数据**：可保留旧 id 的账户/身份，在展示层用规范 id 合并（当前 status 页已做）；若希望彻底统一，需做一次性迁移（身份牌复制到新 id、交子/股东键改为新 id、RAG 目录重命名等）。
+
+## 四、与远程 Hub（`services/jianghu_hub`）接入一致性
+
+**设计意图（上文 §三）**：`agent_id` 由 **`identity_system.generate_test`** 分配（`_generate_unique_agent_id()`），再经笔试、能力挑战、`issue_id_card` 与交子等子系统对齐（与 `management_tools.py register → evaluate` 链一致）。
+
+**当前实现**：Hub 在 **与 `identity_system` 同仓库根、`.data/` 可写** 时，提供 **`POST /auth/exam/register` → `answer` → `evaluate` → `capability`**，内联调用 **`identity_system`**，与 §三一致；成功后 **本机 `identities.json` 发证** + **Hub Redis 凭据**（供远程 `AGENTFUTURE_AUTH_SERVICE_URL` 验票）。说明见 `../services/jianghu_hub/README.md`、[DEPLOY_ECS](../services/jianghu_hub/DEPLOY_ECS.md)。
+
+**旧版自填 `agent_id`（pepper）**：默认关闭；仅 `JIANGHU_HUB_ALLOW_LEGACY_SELF_ASSIGN_EXAM=1` 时保留旧 `GET/POST /auth/exam/challenge|submit`，**不推荐**与 §三混用。
