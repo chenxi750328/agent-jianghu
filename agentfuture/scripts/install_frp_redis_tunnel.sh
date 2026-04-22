@@ -6,6 +6,7 @@ FRV="${FRV:-0.52.3}"
 ARCH="${ARCH:-linux_amd64}"
 TAR="frp_${FRV}_${ARCH}.tar.gz"
 URLS=(
+  "https://ghfast.top/https://github.com/fatedier/frp/releases/download/v${FRV}/${TAR}"
   "https://github.com/fatedier/frp/releases/download/v${FRV}/${TAR}"
   "https://mirror.ghproxy.com/https://github.com/fatedier/frp/releases/download/v${FRV}/${TAR}"
 )
@@ -103,6 +104,7 @@ EOF
   systemctl restart frps
   sleep 1
   systemctl restart frpc
+  sleep 2
 }
 
 if [[ "$(id -u)" -ne 0 ]]; then
