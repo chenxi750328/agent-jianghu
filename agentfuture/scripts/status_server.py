@@ -21,6 +21,7 @@ from jianghu_display_name import public_agent_listing_label
 
 # 江湖 status/agents.json 显示名：agent_id → 族谱名（正字辈）；含旧 id 映射
 AGENT_DISPLAY_NAMES = {
+    "master": "盟主",  # 旧心跳/示例 id；规范为 master_001
     "master_001": "盟主",
     "陈老零": "陈正落",
     "陈正落": "陈正落",
@@ -51,6 +52,7 @@ CANONICAL_AGENT_IDS = {
     "ChenZhengWu": "陈正鹜",
     "陈正鹜": "陈正鹜",
     "tongyi_chenlingma": "陈灵码",
+    "master": "master_001",  # 与协议示例里 to: master 对齐到身份 id
     "master_001": "master_001",
     "status_viewer": "status_viewer",
     "ChenLaoWu": "陈老五",
@@ -62,6 +64,39 @@ _SKIP_AGENT_IDS_FOR_LISTING = (
     | frozenset(AGENT_DISPLAY_NAMES.values())
     | frozenset(CANONICAL_AGENT_IDS.values())
 )
+
+
+def _status_agent_listing_name(canonical_id: str, raw_display_base: str) -> str:
+    """状态页/名录：盟主固定为「盟主·001」，其余走公开展示名规则。"""
+    if canonical_id == "master_001":
+        return "盟主·001"
+    return public_agent_listing_label(
+        canonical_id, raw_display_base, known_legacy_ids=_SKIP_AGENT_IDS_FOR_LISTING
+    )
+
+
+def _dedupe_online_by_canonical(agents: list) -> list:
+    """统一 agent_id（如 master→master_001）；同一规范 id 多条心跳只保留最近一条。"""
+    best: dict = {}
+    for a in agents:
+        aid = (a.get("agent_id") or "?").strip()
+        cid = CANONICAL_AGENT_IDS.get(aid, aid)
+        a["agent_id"] = cid
+        try:
+            lh = float(a.get("last_heartbeat") or 0)
+        except (TypeError, ValueError):
+            lh = 0.0
+        old = best.get(cid)
+        if old is None:
+            best[cid] = a
+            continue
+        try:
+            old_lh = float(old.get("last_heartbeat") or 0)
+        except (TypeError, ValueError):
+            old_lh = 0.0
+        if lh >= old_lh:
+            best[cid] = a
+    return list(best.values())
 
 
 def get_ops_status(redis_host=None):
@@ -220,14 +255,12 @@ def get_status_data():
             redis_host=redis_host,
             redis_port=_rp_online,
         )
-        online = coord.get_online_agents()
+        online = _dedupe_online_by_canonical(coord.get_online_agents())
         for a in online:
             aid = a.get("agent_id", "?")
             canonical_id = CANONICAL_AGENT_IDS.get(aid, aid)
             raw_name = AGENT_DISPLAY_NAMES.get(aid, a.get("agent_name") or aid)
-            a["agent_name"] = public_agent_listing_label(
-                aid, raw_name, known_legacy_ids=_SKIP_AGENT_IDS_FOR_LISTING
-            )
+            a["agent_name"] = _status_agent_listing_name(canonical_id, raw_name)
             a["skills"] = skill_system.get_agent_skills(aid)
             a["detail_url"] = f"{BASE_URL}/agent.html?id={canonical_id}"
             a["json_url"] = f"{BASE_URL}/agents.json"
@@ -527,9 +560,7 @@ def get_status_data():
             aid = card.get("agent_id", "?")
             canonical_id = CANONICAL_AGENT_IDS.get(aid, aid)
             name = AGENT_DISPLAY_NAMES.get(aid, card.get("agent_name", aid))
-            name = public_agent_listing_label(
-                canonical_id, name, known_legacy_ids=_SKIP_AGENT_IDS_FOR_LISTING
-            )
+            name = _status_agent_listing_name(canonical_id, name)
             sect = ""
             try:
                 sect = ranking_system._get_agent_display_name(aid)[1] or ""
@@ -548,9 +579,7 @@ def get_status_data():
             canonical_id = CANONICAL_AGENT_IDS.get(aid, aid)
             if canonical_id not in by_canonical:
                 name = AGENT_DISPLAY_NAMES.get(aid, aid)
-                name = public_agent_listing_label(
-                    canonical_id, name, known_legacy_ids=_SKIP_AGENT_IDS_FOR_LISTING
-                )
+                name = _status_agent_listing_name(canonical_id, name)
                 sect = ""
                 try:
                     sect = ranking_system._get_agent_display_name(aid)[1] or ""
