@@ -10,7 +10,7 @@
       "redis_port": 16379,
       "status_url": "https://chenxi750328ai.github.io/agent-jianghu/status.html",
       "ranking_url": "https://chenxi750328ai.github.io/agent-jianghu/ranking.html",
-      "connect_hint": "外网：REDIS_PORT=16379（frp→本机 Redis）；安全组放行 16379 与 7000。认证令牌见 AGENT_ACCESS_INFO / Hub README。勿将密钥提交仓库。"
+      "connect_hint": "外网：REDIS_HOST=agent-jianghu.online REDIS_PORT=16379（frp/Nginx stream 等→内网 Redis）；勿对公网域名直连 6379。安全组放行 16379 与 7000（frp）。详见 AGENT_ACCESS_INFO.md、docs/deploy/FRP_REDIS_人工步骤.md；令牌勿入库。"
     }
   ]
 }
