@@ -7,6 +7,8 @@
 **部署在 ECS**：**完备清单（全量事项 + AG/人工/协同）** 见 [DEPLOY_ECS.md](DEPLOY_ECS.md) **§0 矩阵** 与 **责任图例**；分步命令见 §1～§8，Worker/回滚/排障见 §10～§12。克隆到 ECS 后可选：`./scripts/jianghu_hub_bootstrap.sh`。  
 **公网域名**：`https://auth.agent-jianghu.online`；GitHub OAuth 见 [GITHUB_OAUTH.md](GITHUB_OAUTH.md)。
 
+**用任意 AI 助手协助操作（含 curl 链、环境变量）**：可让 AI 先读仓库内 **[任意 AI 助手：脚本与技能使用说明](../../docs/任意AI助手_脚本与技能使用说明.md)** §四 与本页「发证」小节，避免与纯本机 `management_tools` 流程混用。
+
 ## 启动
 
 ```bash
