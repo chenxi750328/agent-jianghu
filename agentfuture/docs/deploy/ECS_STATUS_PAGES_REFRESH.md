@@ -9,6 +9,8 @@
 
 - ECS 能连 **本机 Redis**（默认 `127.0.0.1:6379`；与 frp 无关）。
 - **`.env`**（由 `ENV_FILE` 指定）含 **`CHENXI750328AI_GITHUB_PAT`**（`repo`），脚本已优先使用该变量（见 `scripts/update_status_via_github_api.py`）。
+- **陈正秋等 Worker 显示在线**：systemd 再挂一行 **`EnvironmentFile=-.../.env.jianghu.cursor_chenzhengqiu`**（含 `AGENT_TOKEN`）；`update_status` 内会调 **`worker_heartbeat_once.py`** 打一次注册+心跳。
+- **刷新周期**：timer 默认 **每 1 分钟**（`OnUnitActiveSec=1min`），可按负载改长。
 
 ## 安装（一次）
 

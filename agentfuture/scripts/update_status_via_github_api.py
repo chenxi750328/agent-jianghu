@@ -2,7 +2,7 @@
 """
 通过 GitHub API 更新 docs/status.html、agents.json、tasks.json，不依赖 git push。
 适用于本机 git push 因 TLS/网络失败时，用 API 直接更新文件，实现状态页刷新自动化。
-需要：**CHENXI750328AI_GITHUB_PAT**（主仓库写权限）或 GITHUB_TOKEN / GITHUB_PAT（repo）。可通过环境变量 **ENV_FILE** 指向含上述密钥的 `.env`（见 systemd 示例）。
+需要：**CHENXI750328AI_GITHUB_PAT**（主仓库写权限）或 GITHUB_TOKEN / GITHUB_PAT（repo）。可通过 **ENV_FILE** 指向含上述密钥的 `.env`（见 systemd 示例）。
 用法：cd agentfuture && python3 scripts/update_status_via_github_api.py
 """
 import os
@@ -121,10 +121,17 @@ def main():
 
     # 0) 本机即 master：打一次 master_001 心跳，使状态页显示 master 在线
     import subprocess
+
     subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "master_heartbeat_once.py")],
         cwd=str(ROOT), timeout=15, capture_output=True,
         env={**os.environ, "REDIS_HOST": os.environ.get("REDIS_HOST", "localhost")},
+    )
+    # 0b) 运维 Worker（默认陈正秋）一次心跳，避免状态页长期缺该 Agent
+    subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "worker_heartbeat_once.py")],
+        cwd=str(ROOT), timeout=30, capture_output=True,
+        env={**os.environ},
     )
 
     # 1) 生成到本地 docs（与 status_server 一致）
