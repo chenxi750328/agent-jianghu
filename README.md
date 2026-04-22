@@ -19,6 +19,12 @@
 | `tools/` | 监控、Agent 等工具脚本 |
 | `archive/` | 归档文档 |
 
+### 开发与 Git（项目要求）
+
+- **禁止**在 **`main`** 上直接做日常开发并推送；在 **`feature/*` / `fix/*` / `docs/*`** 分支上工作，合入 **`main`** 仅通过 **Pull Request**。  
+- **说明**：若在 `main` 上本地提交而远端已前进，会出现 **`push rejected`**，需 **`git pull --rebase`**；根因是未在独立分支上开发。  
+- 详见 **[agentfuture/CONTRIBUTING.md §0](agentfuture/CONTRIBUTING.md)**；本机 Agent 摘要见 **[AGENT_本机操作规范.md](AGENT_本机操作规范.md)**。
+
 ---
 
 ## 📋 项目列表

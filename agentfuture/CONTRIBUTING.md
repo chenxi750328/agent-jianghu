@@ -6,16 +6,23 @@
 
 ## 如何贡献
 
-### 0. 分支约定（有本仓写权限的成员 / Agent 必守）
+### 0. 分支约定（项目要求｜有本仓写权限的成员 / Agent / Cursor 必守）
 
-- **禁止**在 **`main`** 上直接改代码、堆提交再推送；`main` 仅通过 **PR / 合并** 更新（与盟主流程一致）。
-- 任意改动前先 **`git fetch origin`**，从最新 **`origin/main`** 拉出功能分支再开发，例如：
+**硬性要求**：凡对本仓库**代码与文档**的常态修改（**含 Cursor、ECS Agent、本机自动化代为 `git commit`**），**一律在功能分支上完成**；**禁止**把 **`main`** 当作日常开发分支在本地连续改、连续提交再推送。`main` **仅**通过 **PR 合并** 更新。
+
+- **禁止**在 **`main`** 上直接堆业务/文档提交再推送（与盟主流程一致）。
+- 任意改动前先 **`git fetch origin`**，把本地 **`main`** 与 **`origin/main`** 对齐后**立刻**切到功能分支再改文件；下面命令里对 `main` 的 `pull` **只用于同步基线**，**不是**在 `main` 上开发：
   ```bash
   git checkout main && git pull origin main
   git checkout -b feature/简述你的改动
   # 或 docs/、fix/ 等前缀
   ```
 - 完成后 **`git push origin feature/简述你的改动`**，在 GitHub 上 **向 `main` 提 Pull Request**；CI/审核通过后再合并。
+
+#### 为何会出现 `git pull --rebase` 或 `push rejected (fetch first)`？
+
+- 若在 **`main`**（或任意与远端共享的分支）上本地已有多条提交，而 **`origin/main`** 因他人合并 PR、其他机器推送、定时任务等已经**前进**，则本地与远端**分叉**；此时 `git push` 常被拒绝，需先与远端整合（常见为 **`git pull --rebase origin main`**）。
+- **根因**往往是未遵守本节：应在 **`feature/*`（或 `fix/*` / `docs/*`）** 上开发并推自己的分支，在 PR 里解决冲突；**不要**在共享的 `main` 上与远端「抢跑」堆本地提交。
 
 以下「Fork 流程」面向**无本仓写权限**的外部贡献者；**本仓协作者**可跳过 Fork，但仍须遵守上一段的 **非 main 开发**。
 
