@@ -68,6 +68,10 @@ GITHUB_PAT=你的Personal_Access_Token
 
 ## 3. 本机 Agent 操作清单（复用同一套操作）
 
+0. **分支（项目要求）**  
+   - **勿在 `main` 上**堆日常提交：`post-commit` / `auto_commit_github.py` / `watch_and_commit.py` 推送的是**当前分支**。开发前请先 **`git checkout -b feature/…`**（或 `fix/`、`docs/`），在功能分支上 `commit`，再向 `main` 提 **PR**。  
+   - 完整约定：**[agentfuture/CONTRIBUTING.md §0](../agentfuture/CONTRIBUTING.md)**。
+
 1. **凭证**
    - 在仓库根或 `$HOME` 下的 `.env` 中配置：`GITHUB_USER`、`GITHUB_PAT`（或 `GITHUB_USERNAME`、`GITHUB_TOKEN`）。
    - 不把 `.env` 加入版本控制，不把 Token 写进 `git config` 或代码。
