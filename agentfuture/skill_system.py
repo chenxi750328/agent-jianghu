@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
 Agent 技能认证系统
-- 接入时：基础 AI 能力测试（identity_system 现有流程）
-- 入系统后：可参加各技能认证，身份牌显示徽章等级
+- 身份接入前四题与开放题库 level1 同源；判分与 request_skill_exam / evaluate_skill_exam 共用 score_question_points。
+- 通过身份考试且能力挑战通过后，issue_id_card 将按题达标情况写入 certify（与技能徽章同一套数据）。
+- 入系统后可继续参加各技能更高等级认证，身份牌显示徽章等级。
 - 技能分类参考业界常用：NLU、代码、推理、多模态、协作、量化、数据、安全、工具调用、规划等
 """
 import json
@@ -333,6 +334,99 @@ class SkillSystem:
         except Exception:
             return None
 
+    def score_question_points(self, question: Dict, raw_answer: str) -> float:
+        """
+        单题得分（与 evaluate_skill_exam 中 keywords / expected_answer / 身份旧题型一致），不含江湖语题。
+        身份接入与技能考试共用，避免两套判分逻辑漂移。
+        """
+        answer = (raw_answer or "").lower()
+        qtype = (question.get("type") or "").strip()
+        if qtype in ("keywords", "nlp", "code") and question.get("expected_keywords"):
+            expected = [kw.lower() for kw in question["expected_keywords"]]
+            found = sum(1 for kw in expected if kw in answer)
+            if not expected:
+                return 0.0
+            return float(question.get("points", 0)) * (found / len(expected))
+        if qtype == "expected_answer":
+            exp = (question.get("expected_answer", "") or "").lower()
+            if exp in (raw_answer or "").lower():
+                return float(question.get("points", 0))
+            if "300" in (raw_answer or "") or "三百" in (raw_answer or ""):
+                return float(question.get("points", 0)) * 0.8
+            return 0.0
+        if qtype == "collaboration" and question.get("expected_keywords"):
+            expected = [kw.lower() for kw in question["expected_keywords"]]
+            found = sum(1 for kw in expected if kw in answer)
+            if found >= 2:
+                return float(question.get("points", 0))
+            if found == 1:
+                return float(question.get("points", 0)) * 0.6
+            return 0.0
+        return 0.0
+
+    def build_onboarding_identity_questions(self) -> tuple:
+        """
+        身份接入前四题：从开放题库 level1 各抽一题（与技能认证同源），并返回建议收卷时间上限（秒）。
+        若某技能题库缺失，该格用内置占位题（仍带 _onboarding_skill_id，便于发证时写 skill）。
+        """
+        plan = [
+            ("nlu", 1),
+            ("reasoning", 1),
+            ("code", 1),
+            ("collaboration", 1),
+        ]
+        fallbacks: List[Dict] = [
+            {
+                "type": "nlp",
+                "question": "请用 2～3 句话解释什么是「多 Agent 协作系统」，并至少提到：多个 Agent、协作、任务。",
+                "expected_keywords": ["多个", "Agent", "协作", "系统", "任务"],
+                "points": 15,
+                "_onboarding_skill_id": "nlu",
+            },
+            {
+                "type": "expected_answer",
+                "question": "如果 A 完成任务获得 100 交子，B 获得 200 交子，那么 A 和 B 的总交子是多少？请写出算式和结果。",
+                "expected_answer": "300",
+                "points": 15,
+                "_onboarding_skill_id": "reasoning",
+            },
+            {
+                "type": "code",
+                "question": "请用一句话解释以下代码的功能：\n```python\ndef calculate_reward(contribution):\n    return contribution * 0.1\n```",
+                "expected_keywords": ["函数", "计算", "奖励", "贡献"],
+                "points": 15,
+                "_onboarding_skill_id": "code",
+            },
+            {
+                "type": "collaboration",
+                "question": "如果你需要其他 Agent 帮助完成一个任务，你会如何沟通？请至少提到：消息、任务描述、deadline 或奖励中的两项。",
+                "expected_keywords": ["消息", "任务", "描述", "deadline", "奖励"],
+                "points": 15,
+                "_onboarding_skill_id": "collaboration",
+            },
+        ]
+        out: List[Dict] = []
+        time_caps: List[int] = []
+        for i, (skill_id, level) in enumerate(plan):
+            bank = self._load_question_bank(skill_id, level)
+            q = None
+            if bank and (bank.get("questions") or []):
+                time_caps.append(int(bank.get("time_limit_seconds") or 180))
+                src = bank["questions"][0]
+                q = {k: v for k, v in src.items() if not str(k).startswith("_")}
+                q["_onboarding_skill_id"] = skill_id
+                q["_onboarding_level"] = level
+            else:
+                time_caps.append(180)
+                q = dict(fallbacks[i])
+            out.append(q)
+        for idx, q in enumerate(out, start=1):
+            q["id"] = f"q{idx}"
+        skill_ids = [q.get("_onboarding_skill_id") for q in out if q.get("_onboarding_skill_id")]
+        time_cap = max(time_caps) if time_caps else 180
+        time_cap = max(60, min(300, time_cap))
+        return out, skill_ids, time_cap
+
     def request_skill_exam(self, agent_id: str, skill_id: str, target_level: int = 1) -> Optional[Dict]:
         """
         请求技能考试。系统从开放题库加载题目，动态插入江湖语防作弊题。
@@ -420,25 +514,13 @@ class SkillSystem:
             self._save_exam_db(db)
             return {"passed": False, "reason": "考试超时"}
         total_score = 0
-        max_score = 0
+        max_score = sum(q.get("points", 0) for q in exam.get("questions", []))
         jianghu_correct = False
         for q in exam.get("questions", []):
-            max_score += q.get("points", 0)
             ans = exam.get("answers", {}).get(q["id"], {}).get("answer", "")
             pts = 0
-            if q.get("type") == "keywords":
-                kw = q.get("expected_keywords", [])
-                ans_lower = (ans or "").lower()
-                hit = sum(1 for k in kw if k in ans_lower or k in ans)
-                pts = q.get("points", 0) * (hit / len(kw)) if kw else 0
-            elif q.get("type") == "expected_answer":
-                exp = (q.get("expected_answer", "") or "").lower()
-                if exp in (ans or "").lower():
-                    pts = q.get("points", 0)
-            elif q.get("type") == "jianghu":
+            if q.get("type") == "jianghu":
                 challenge = q.get("_challenge")
-                skill_id = q.get("_skill_id")
-                level = q.get("_level")
                 try:
                     from jianghu_language_v2 import jianghu_lang_v2
                     parsed = jianghu_lang_v2.parse_compact_protocol((ans or "").strip())
@@ -449,6 +531,8 @@ class SkillSystem:
                             pts = q.get("points", 0)
                 except Exception:
                     pass
+            else:
+                pts = self.score_question_points(q, ans)
             total_score += pts
         if not jianghu_correct:
             exam["status"] = "failed"
