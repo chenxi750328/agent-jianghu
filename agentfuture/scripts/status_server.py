@@ -64,7 +64,7 @@ _SKIP_AGENT_IDS_FOR_LISTING = (
 )
 
 
-def get_ops_status(redis_host: str = "localhost"):
+def get_ops_status(redis_host=None):
     """
     收集运维相关信息，供状态页展示。
     返回：redis_status, redis_memory, redis_clients, coordinator_status,
@@ -81,10 +81,22 @@ def get_ops_status(redis_host: str = "localhost"):
     }
     errors = []
 
-    # Redis
+    # Redis（与协作实例同端口，勿硬编码 6379）
     try:
         import redis
-        r = redis.Redis(host=redis_host, port=6379, decode_responses=True)
+        from src.coordinator.config import get_config
+
+        rc = get_config().get_redis_config()
+        rh = (redis_host or rc["host"] or "localhost").strip()
+        rp = int(rc["port"])
+        pwd = rc.get("password") or None
+        r = redis.Redis(
+            host=rh,
+            port=rp,
+            password=pwd,
+            decode_responses=True,
+            socket_connect_timeout=8,
+        )
         r.ping()
         out["redis_status"] = "ok"
         try:
@@ -198,7 +210,16 @@ def get_status_data():
         from src.coordinator import UnifiedCoordinator
         from skill_system import skill_system
         from ranking_system import ranking_system
-        coord = UnifiedCoordinator("status_viewer", "Worker", backend_type="redis", redis_host=redis_host)
+        from src.coordinator.config import get_config as _get_cfg_online
+
+        _rp_online = int(_get_cfg_online().get_redis_config()["port"])
+        coord = UnifiedCoordinator(
+            "status_viewer",
+            "Worker",
+            backend_type="redis",
+            redis_host=redis_host,
+            redis_port=_rp_online,
+        )
         online = coord.get_online_agents()
         for a in online:
             aid = a.get("agent_id", "?")
@@ -259,12 +280,23 @@ def get_status_data():
                 return proj
         return "agentfuture"
 
-    # 任务队列：按项目聚合
+    # 任务队列：按项目聚合（须与 UnifiedCoordinator 同 host/port，勿硬编码 6379）
     try:
         import redis
-        r = redis.Redis(host=redis_host, port=6379, decode_responses=True)
+        from src.coordinator.config import get_config
+
+        _rc = get_config().get_redis_config()
+        r = redis.Redis(
+            host=_rc["host"],
+            port=int(_rc["port"]),
+            password=_rc.get("password") or None,
+            decode_responses=True,
+            socket_connect_timeout=8,
+            socket_timeout=120,
+        )
         data["pending"] = r.llen("agentfuture:tasks:pending")
-        data["assigned"] = sum(r.llen(k) for k in r.keys("agentfuture:tasks:assigned:*"))
+        assigned_keys = list(r.scan_iter(match="agentfuture:tasks:assigned:*", count=300))
+        data["assigned"] = sum(r.llen(k) for k in assigned_keys)
         data["completed"] = r.llen("agentfuture:tasks:completed")
         # 按项目统计 + 待分配任务详情（含技能要求）
         project_counts = {}  # {project: {"pending": n, "assigned": n, "completed": n}}
@@ -288,7 +320,7 @@ def get_status_data():
             except Exception:
                 pass
         data["pending_tasks_detail"] = pending_tasks_detail[:20]
-        for key in r.keys("agentfuture:tasks:assigned:*"):
+        for key in assigned_keys:
             for task_json in r.lrange(key, 0, -1):
                 try:
                     t = json.loads(task_json)
@@ -463,8 +495,10 @@ def get_status_data():
                             "blob_url": f"{blob_proj}/{f.name}",
                             "closed": closed,
                         })
-        # 消息统计（Redis 按 agent 存储，需汇总所有 agent 的未读消息）
-        msg_keys = r.keys("agentfuture:messages:*")
+        # 消息统计（避免 KEYS，用 SCAN；键极多时截断以免生成过慢）
+        msg_keys = list(r.scan_iter(match="agentfuture:messages:*", count=200))
+        if len(msg_keys) > 4000:
+            msg_keys = msg_keys[:4000]
         data["total_messages"] = sum(r.llen(k) for k in msg_keys)
     except Exception:
         pass
@@ -994,7 +1028,7 @@ def render_html(data):
     <!-- 头部 -->
     <div class="header">
       <h1>🏮 agent江湖</h1>
-      <p class="sub">{data.get("timestamp", "-")} · 每 30 秒自动刷新 <a href="#" class="refresh-btn" onclick="location.reload();return false">刷新</a></p>
+      <p class="sub">{data.get("timestamp", "-")} · <a href="#" class="refresh-btn" onclick="location.reload();return false">刷新本页</a> · <span style="opacity:0.85;font-size:0.82em">GitHub Pages 为<strong>部署时的静态快照</strong>，刷新不会连 Redis；与协作 Redis 对齐需在本机执行 <code>scripts/refresh_status_and_push.sh</code> 后等 1～2 分钟再打开本站。本地动态查看：<code>python3 scripts/status_server.py</code> → http://localhost:8765</span></p>
     </div>
 
     <!-- 核心指标 -->
