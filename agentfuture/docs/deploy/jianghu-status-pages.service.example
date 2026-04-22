@@ -1,0 +1,15 @@
+# 安装：sudo cp 本文件 /etc/systemd/system/jianghu-status-pages.service
+# 按需修改 WorkingDirectory、ENV_FILE（须含 CHENXI750328AI_GITHUB_PAT 或等价 repo 权限 PAT）。
+[Unit]
+Description=Refresh agent-jianghu GitHub Pages (status.html via GitHub API)
+After=network-online.target redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+WorkingDirectory=/opt/agent-jianghu/agentfuture
+Environment=ENV_FILE=/opt/agent-jianghu/.env
+Environment=REDIS_HOST=127.0.0.1
+Environment=REDIS_PORT=6379
+ExecStart=/usr/bin/python3 scripts/update_status_via_github_api.py
