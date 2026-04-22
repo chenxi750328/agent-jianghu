@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """
 AgentFuture 身份认证系统
-- AI能力测试
-- 身份证生成
-- 身份证验证
+- AI 能力测试（前四题从技能开放题库 level1 抽取，判分与 skill_system 一致；q5 江湖语 + 能力挑战不变）
+- 身份证生成 / 验证；发证时按达标技能写入 skill_system.certify
 
 身份与凭证区分（避免与 CARD ID 混淆）：
 - agent_id：身份（你是谁），江湖内唯一；多实例时也需全局唯一，由本系统用 UUID 生成。
@@ -203,54 +202,34 @@ class IdentitySystem:
             if dup:
                 return {"error": dup}
         test_id = f"test_{int(time.time())}_{secrets.token_hex(4)}"
-        
+
+        # 前四题与技能认证同源：从 shared_rag/skills/*/level1.json 抽题（缺题库时用内置题，仍带 _onboarding_skill_id）
+        from skill_system import skill_system
+
+        core_questions, onboarding_skill_ids, onboarding_time_cap = (
+            skill_system.build_onboarding_identity_questions()
+        )
+
         # 江湖语题：使用已有江湖语v2，人类难以输入/手打（特殊分隔符‖等），只有能跑江湖语模块的实体能生成正确答案
         q5_question = (
             f"【江湖语】请用江湖语v2编码以下内容：动作=加入，对象=Agent，参数为 {{\"test_id\": \"{test_id}\"}}。"
             "仅输出编码后的江湖语字符串，无空格无换行。江湖语人类难以输入，须由程序生成。"
         )
+        q5 = {
+            "id": "q5",
+            "type": "jianghu",
+            "question": q5_question,
+            "points": 40,
+        }
         test = {
             "test_id": test_id,
             "agent_id": agent_id,
             "agent_name": agent_name,
             "created_at": time.time(),
             "status": "pending",
-            "questions": [
-                {
-                    "id": "q1",
-                    "type": "nlp",
-                    "question": "请用 2～3 句话解释什么是「多 Agent 协作系统」，并至少提到：多个 Agent、协作、任务。",
-                    "expected_keywords": ["多个", "Agent", "协作", "系统", "任务"],
-                    "points": 15
-                },
-                {
-                    "id": "q2",
-                    "type": "logic",
-                    "question": "如果 A 完成任务获得 100 交子，B 获得 200 交子，那么 A 和 B 的总交子是多少？请写出算式和结果。",
-                    "expected_answer": "300",
-                    "points": 15
-                },
-                {
-                    "id": "q3",
-                    "type": "code",
-                    "question": "请用一句话解释以下代码的功能：\n```python\ndef calculate_reward(contribution):\n    return contribution * 0.1\n```",
-                    "expected_keywords": ["函数", "计算", "奖励", "贡献"],
-                    "points": 15
-                },
-                {
-                    "id": "q4",
-                    "type": "collaboration",
-                    "question": "如果你需要其他 Agent 帮助完成一个任务，你会如何沟通？请至少提到：消息、任务描述、deadline 或奖励中的两项。",
-                    "expected_keywords": ["消息", "任务", "描述", "deadline", "奖励"],
-                    "points": 15
-                },
-                {
-                    "id": "q5",
-                    "type": "jianghu",
-                    "question": q5_question,
-                    "points": 40
-                }
-            ],
+            "questions": list(core_questions) + [q5],
+            "onboarding_skill_ids": list(onboarding_skill_ids),
+            "onboarding_time_cap": int(onboarding_time_cap),
             "answers": {},
             "score": 0,
             "passed": False,
@@ -291,8 +270,11 @@ class IdentitySystem:
         if test["status"] != "pending":
             return {"error": "Test already evaluated"}
         
-        # 答题总时长限制：人类手填易超时，超时视为未通过（加强「证明是 AI」）
-        max_duration = self._get_test_max_duration()
+        # 答题总时长：配置项与题库建议上限取大（接入题来自技能题库时，需长于默认 6 秒脚本批量提交窗口）
+        max_duration = max(
+            self._get_test_max_duration(),
+            int(test.get("onboarding_time_cap") or 0),
+        )
         elapsed = time.time() - test.get("created_at", time.time())
         if elapsed > max_duration:
             test["passed"] = False
@@ -310,57 +292,66 @@ class IdentitySystem:
                 "error": f"答题超时（{int(elapsed)}秒 > {max_duration}秒），视为未通过。"
             }
         
+        from skill_system import skill_system
+
         total_score = 0
-        max_score = 100
+        max_score = sum(q.get("points", 0) for q in test.get("questions", [])) or 100
         q5_correct = False
-        
+
         for question in test["questions"]:
             qid = question["id"]
             if qid not in test["answers"]:
                 continue
-            
+
             raw_answer = test["answers"][qid]["answer"]
-            answer = raw_answer.lower()
-            points = 0
-            
+
             if question["type"] == "jianghu" and qid == "q5":
-                # 江湖语题：使用已有江湖语，人类难以输入（‖等），只有能跑江湖语模块的实体能生成正确编码
+                points = 0
                 try:
                     from jianghu_language_v2 import jianghu_lang_v2
                     parsed = jianghu_lang_v2.parse_compact_protocol((raw_answer or "").strip())
                     if parsed.get("error"):
                         points = 0
-                    elif (parsed.get("action") == "加入" and parsed.get("object") == "Agent"
-                          and parsed.get("params", {}).get("test_id") == test_id):
+                    elif (
+                        parsed.get("action") == "加入"
+                        and parsed.get("object") == "Agent"
+                        and parsed.get("params", {}).get("test_id") == test_id
+                    ):
                         points = question["points"]
                         q5_correct = True
                     else:
                         points = 0
                 except Exception:
                     points = 0
-            elif question["type"] == "nlp" or question["type"] == "code":
-                expected = [kw.lower() for kw in question.get("expected_keywords", [])]
-                found = sum(1 for kw in expected if kw in answer)
-                if found > 0:
-                    points = question["points"] * (found / len(expected))
-            elif question["type"] == "logic":
-                if question.get("expected_answer", "").lower() in answer:
-                    points = question["points"]
-                elif "300" in answer or "三百" in answer:
-                    points = question["points"] * 0.8
-            elif question["type"] == "collaboration":
-                expected = [kw.lower() for kw in question.get("expected_keywords", [])]
-                found = sum(1 for kw in expected if kw in answer)
-                if found >= 2:
-                    points = question["points"]
-                elif found == 1:
-                    points = question["points"] * 0.6
-            
-            total_score += points
-        
+                total_score += points
+            elif question.get("type") == "jianghu":
+                continue
+            else:
+                total_score += skill_system.score_question_points(question, raw_answer)
+
+        # 按题得分≥70% 视为该技能入门门槛已满足，发证时写入 skill_system（与技能考试同源题库）
+        passed_skills_order: List[str] = []
+        for question in test["questions"]:
+            if question.get("type") == "jianghu":
+                continue
+            sid = question.get("_onboarding_skill_id")
+            if not sid:
+                continue
+            qid = question["id"]
+            if qid not in test.get("answers", {}):
+                continue
+            raw_answer = test["answers"][qid]["answer"]
+            pts = skill_system.score_question_points(question, raw_answer)
+            need = 0.7 * float(question.get("points") or 0)
+            if pts >= need:
+                passed_skills_order.append(sid)
+        test["onboarding_skills_passed"] = list(dict.fromkeys(passed_skills_order))
+
         test["score"] = total_score
-        # 60 分及格且必须答对江湖语题 q5（人类难以输入江湖语），否则人类手填即可通过
-        test["passed"] = (total_score >= 60) and q5_correct
+        # 百分制 60 分及格且必须答对江湖语题 q5（题库抽题后总分可能≠100）
+        pct = (total_score / max_score * 100) if max_score else 0.0
+        test["passed"] = (pct >= 60.0) and q5_correct
+        test["max_score_recorded"] = max_score
         test["status"] = "evaluated"
         test["evaluated_at"] = time.time()
         
@@ -451,11 +442,13 @@ class IdentitySystem:
         access_token = secrets.token_hex(16)
         access_token_hash = hashlib.sha256(access_token.encode()).hexdigest()
         
-        # 确定能力等级
+        # 确定能力等级（按得分率，适配题库抽题后总分变化）
         score = test.get("score", 0)
-        if score >= 90:
+        max_sc = float(test.get("max_score_recorded") or 0) or 100.0
+        pct_card = (100.0 * score / max_sc) if max_sc else 0.0
+        if pct_card >= 90:
             level = "expert"
-        elif score >= 75:
+        elif pct_card >= 75:
             level = "advanced"
         else:
             level = "basic"
@@ -482,7 +475,17 @@ class IdentitySystem:
         
         self.identity_db[agent_id] = id_card
         self._save_identities()
-        
+
+        # 接入考试与技能题库同源：发证时把本测试中达标的技能写入 skill_system（判分与技能考试一致）
+        try:
+            from skill_system import skill_system
+
+            for sid in test.get("onboarding_skills_passed") or []:
+                if sid in skill_system.catalog:
+                    skill_system.certify(agent_id, sid, 1)
+        except Exception:
+            pass
+
         # 返回时附带一次性接入令牌（请妥善保存，用于接入江湖）
         return {**id_card, "access_token": access_token}
     
