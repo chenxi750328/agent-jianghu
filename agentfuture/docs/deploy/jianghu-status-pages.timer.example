@@ -1,0 +1,13 @@
+# 安装：sudo cp 本文件 /etc/systemd/system/jianghu-status-pages.timer && sudo systemctl daemon-reload && sudo systemctl enable --now jianghu-status-pages.timer
+[Unit]
+Description=Periodic refresh of GitHub Pages status (docs/status.html)
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+AccuracySec=1min
+Persistent=true
+Unit=jianghu-status-pages.service
+
+[Install]
+WantedBy=timers.target
