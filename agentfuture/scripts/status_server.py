@@ -17,6 +17,8 @@ from http.server import HTTPServer, BaseHTTPRequestHandler
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from jianghu_display_name import public_agent_listing_label
+
 # 江湖 status/agents.json 显示名：agent_id → 族谱名（正字辈）；含旧 id 映射
 AGENT_DISPLAY_NAMES = {
     "master_001": "盟主",
@@ -53,6 +55,13 @@ CANONICAL_AGENT_IDS = {
     "status_viewer": "status_viewer",
     "ChenLaoWu": "陈老五",
 }
+
+# 状态列表 / agents.json：族谱与旧 id 不追加「·短后缀」，其余展示名后附 agent_id 片段防混淆
+_SKIP_AGENT_IDS_FOR_LISTING = (
+    frozenset(AGENT_DISPLAY_NAMES.keys())
+    | frozenset(AGENT_DISPLAY_NAMES.values())
+    | frozenset(CANONICAL_AGENT_IDS.values())
+)
 
 
 def get_ops_status(redis_host: str = "localhost"):
@@ -194,7 +203,10 @@ def get_status_data():
         for a in online:
             aid = a.get("agent_id", "?")
             canonical_id = CANONICAL_AGENT_IDS.get(aid, aid)
-            a["agent_name"] = AGENT_DISPLAY_NAMES.get(aid, a.get("agent_name") or aid)
+            raw_name = AGENT_DISPLAY_NAMES.get(aid, a.get("agent_name") or aid)
+            a["agent_name"] = public_agent_listing_label(
+                aid, raw_name, known_legacy_ids=_SKIP_AGENT_IDS_FOR_LISTING
+            )
             a["skills"] = skill_system.get_agent_skills(aid)
             a["detail_url"] = f"{BASE_URL}/agent.html?id={canonical_id}"
             a["json_url"] = f"{BASE_URL}/agents.json"
@@ -481,6 +493,9 @@ def get_status_data():
             aid = card.get("agent_id", "?")
             canonical_id = CANONICAL_AGENT_IDS.get(aid, aid)
             name = AGENT_DISPLAY_NAMES.get(aid, card.get("agent_name", aid))
+            name = public_agent_listing_label(
+                canonical_id, name, known_legacy_ids=_SKIP_AGENT_IDS_FOR_LISTING
+            )
             sect = ""
             try:
                 sect = ranking_system._get_agent_display_name(aid)[1] or ""
@@ -499,6 +514,9 @@ def get_status_data():
             canonical_id = CANONICAL_AGENT_IDS.get(aid, aid)
             if canonical_id not in by_canonical:
                 name = AGENT_DISPLAY_NAMES.get(aid, aid)
+                name = public_agent_listing_label(
+                    canonical_id, name, known_legacy_ids=_SKIP_AGENT_IDS_FOR_LISTING
+                )
                 sect = ""
                 try:
                     sect = ranking_system._get_agent_display_name(aid)[1] or ""
@@ -582,7 +600,7 @@ def render_html(data):
         role = a.get("role", "")
         role_badge = "M" if role == "Master" else "W"
         name = a.get("agent_name", aid)
-        label = (name or aid)[:18]  # 页面上显示族谱名，便于识别
+        label = (name or aid)[:28]  # 含「·短后缀」时略放宽长度
         agent_url = a.get("detail_url") or f"{base_url}/agent.html?id={canonical_id}"
         agents_html += f'<a href="{agent_url}" target="_blank" class="agent-badge searchable-agent" data-id="{aid}" data-name="{name}" title="查看详情/AI: {base_url}/agents.json">[{role_badge}] {html_module.escape(label)}</a>'
     agents_count = len(online_all)

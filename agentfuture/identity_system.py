@@ -20,7 +20,7 @@ import hashlib
 import secrets
 from pathlib import Path
 from datetime import datetime
-from typing import Dict, Optional, List
+from typing import Dict, List, Optional
 
 # 本机身份库（存 card_id 与 access_token 哈希，不存明文 token），勿提交；目录见 .gitignore
 _AGENTFUTURE_DIR = Path(__file__).resolve().parent
@@ -135,10 +135,41 @@ class IdentitySystem:
                 return candidate
         return (prefix + "_" if prefix else "") + "agent_" + uuid.uuid4().hex
 
+    def _normalize_agent_display_name(self, agent_name: str) -> str:
+        return (agent_name or "").strip()
+
+    def _display_name_in_use_error(self, normalized: str, original: str) -> Optional[str]:
+        """
+        展示名在「活跃身份」或「进行中的注册流程」中已被占用则返回中文错误文案，否则 None。
+        与状态页防混淆策略一致：全库展示名唯一（去首尾空白后比较）。
+        """
+        for card in self.identity_db.values():
+            if card.get("status") != "active":
+                continue
+            if self._normalize_agent_display_name(card.get("agent_name") or "") == normalized:
+                return (
+                    f"展示名「{original}」已被其他 Agent 使用，请换一个。"
+                    "江湖内展示名唯一；身份仍以系统分配的 agent_id 区分。"
+                )
+        for test in self.test_db.values():
+            if self._normalize_agent_display_name(test.get("agent_name") or "") != normalized:
+                continue
+            aid = test.get("agent_id")
+            st = test.get("status")
+            if st == "pending":
+                return (
+                    f"展示名「{original}」正有一场进行中的注册考试，请稍后再试或换名。"
+                )
+            if st == "evaluated" and test.get("passed") and aid and aid not in self.identity_db:
+                return (
+                    f"展示名「{original}」已被占用（上一场考试已通过、尚未完成发证），请稍后再试或换名。"
+                )
+        return None
+
     def generate_test(self, agent_name: str, github_username: str = None, github_token: str = None,
                       preferred_agent_id: str = None) -> Dict:
         """
-        生成AI能力测试题。agent_name 为创建账户时用户自定的名字（展示用）。
+        生成AI能力测试题。agent_name 为创建账户时用户自定的名字（展示用），**全库唯一**（与活跃身份及未完成注册流程互斥）。
         agent_id：若传 preferred_agent_id 则使用（兼容旧脚本/预留 ID），否则由本系统分配唯一 ID。
         若配置 require_github=true，须先传 GitHub 账号/令牌通过验证（推荐 GitHub 在先）。
         """
@@ -160,6 +191,17 @@ class IdentitySystem:
             agent_id = preferred_agent_id
         else:
             agent_id = self._generate_unique_agent_id()
+
+        skip_display_name_check = bool(
+            preferred_agent_id and preferred_agent_id in self.identity_db
+        )
+        normalized_name = self._normalize_agent_display_name(agent_name)
+        if not normalized_name:
+            return {"error": "展示名不能为空或仅空白。"}
+        if not skip_display_name_check:
+            dup = self._display_name_in_use_error(normalized_name, agent_name.strip())
+            if dup:
+                return {"error": dup}
         test_id = f"test_{int(time.time())}_{secrets.token_hex(4)}"
         
         # 江湖语题：使用已有江湖语v2，人类难以输入/手打（特殊分隔符‖等），只有能跑江湖语模块的实体能生成正确答案

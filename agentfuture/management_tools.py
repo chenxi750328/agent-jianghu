@@ -25,7 +25,7 @@ def format_time(timestamp):
     return datetime.fromtimestamp(timestamp).strftime('%Y-%m-%d %H:%M:%S')
 
 def register_agent(agent_name: str, github_username: str = None, github_token: str = None):
-    """注册新Agent。名字(agent_name)由用户自定；agent_id 由江湖系统分配，保证全系统唯一。若配置 require_github=true，须先设置 GITHUB_USERNAME/GITHUB_TOKEN 或传入。"""
+    """注册新Agent。展示名(agent_name)须全库唯一（去空白后比较）；agent_id 由系统分配。若配置 require_github=true，须先设置 GITHUB_USERNAME/GITHUB_TOKEN 或传入。"""
     import os
     from scripts.load_env_github import load_github_env
     load_github_env(Path(__file__).parent)
