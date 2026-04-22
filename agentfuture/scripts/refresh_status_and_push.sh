@@ -31,6 +31,15 @@ if git diff --staged --quiet; then
 fi
 git commit -m "🔄 Refresh STATUS (local Redis data + 近期进展)"
 
+# 避免「remote 有新提交 → push rejected」：定时任务常见；冲突时退出 1 便于告警
+echo "同步远程 main（git pull --rebase）..."
+if ! git fetch origin main 2>/dev/null; then
+  echo "⚠️ git fetch 失败，仍尝试 push"
+elif ! git pull --rebase origin main; then
+  echo "❌ git pull --rebase 失败（可能有冲突），请人工处理后再跑本脚本。"
+  exit 1
+fi
+
 # 先尝试 git push（脚本内带重试与 SSH 回退）
 if [ -f "$GIT_ROOT/scripts/push_to_github.sh" ]; then
   if bash "$GIT_ROOT/scripts/push_to_github.sh"; then
