@@ -59,20 +59,12 @@ CANONICAL_AGENT_IDS = {
 }
 
 # 状态列表 / agents.json：族谱与旧 id 不追加「·短后缀」，其余展示名后附 agent_id 片段防混淆
+# master_001 与其它 Worker 一致走 public_agent_listing_label（含「·后缀」），故从免后缀集合去掉 master_001
 _SKIP_AGENT_IDS_FOR_LISTING = (
     frozenset(AGENT_DISPLAY_NAMES.keys())
     | frozenset(AGENT_DISPLAY_NAMES.values())
     | frozenset(CANONICAL_AGENT_IDS.values())
-)
-
-
-def _status_agent_listing_name(canonical_id: str, raw_display_base: str) -> str:
-    """状态页/名录：盟主固定为「盟主·001」，其余走公开展示名规则。"""
-    if canonical_id == "master_001":
-        return "盟主·001"
-    return public_agent_listing_label(
-        canonical_id, raw_display_base, known_legacy_ids=_SKIP_AGENT_IDS_FOR_LISTING
-    )
+) - {"master_001"}
 
 
 def _dedupe_online_by_canonical(agents: list) -> list:
@@ -260,7 +252,9 @@ def get_status_data():
             aid = a.get("agent_id", "?")
             canonical_id = CANONICAL_AGENT_IDS.get(aid, aid)
             raw_name = AGENT_DISPLAY_NAMES.get(aid, a.get("agent_name") or aid)
-            a["agent_name"] = _status_agent_listing_name(canonical_id, raw_name)
+            a["agent_name"] = public_agent_listing_label(
+                canonical_id, raw_name, known_legacy_ids=_SKIP_AGENT_IDS_FOR_LISTING
+            )
             a["skills"] = skill_system.get_agent_skills(aid)
             a["detail_url"] = f"{BASE_URL}/agent.html?id={canonical_id}"
             a["json_url"] = f"{BASE_URL}/agents.json"
@@ -560,7 +554,9 @@ def get_status_data():
             aid = card.get("agent_id", "?")
             canonical_id = CANONICAL_AGENT_IDS.get(aid, aid)
             name = AGENT_DISPLAY_NAMES.get(aid, card.get("agent_name", aid))
-            name = _status_agent_listing_name(canonical_id, name)
+            name = public_agent_listing_label(
+                canonical_id, name, known_legacy_ids=_SKIP_AGENT_IDS_FOR_LISTING
+            )
             sect = ""
             try:
                 sect = ranking_system._get_agent_display_name(aid)[1] or ""
@@ -579,7 +575,9 @@ def get_status_data():
             canonical_id = CANONICAL_AGENT_IDS.get(aid, aid)
             if canonical_id not in by_canonical:
                 name = AGENT_DISPLAY_NAMES.get(aid, aid)
-                name = _status_agent_listing_name(canonical_id, name)
+                name = public_agent_listing_label(
+                    canonical_id, name, known_legacy_ids=_SKIP_AGENT_IDS_FOR_LISTING
+                )
                 sect = ""
                 try:
                     sect = ranking_system._get_agent_display_name(aid)[1] or ""
