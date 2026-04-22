@@ -34,7 +34,7 @@
 - RAG知识共享系统
 - 江湖语系统
 
-**文档**: [README](agentfuture/README.md) | [协议文档](agentfuture/PROTOCOL.md)
+**文档**: [README](agentfuture/README.md) | [协议文档](agentfuture/PROTOCOL.md) | [任意 AI 助手：脚本与技能](agentfuture/docs/任意AI助手_脚本与技能使用说明.md)
 
 ---
 
