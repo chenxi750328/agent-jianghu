@@ -13,6 +13,12 @@
 
 详见 **[agentfuture/docs/推送凭证_主号与江湖账号说明.md](agentfuture/docs/推送凭证_主号与江湖账号说明.md)**。
 
+## Git 分支（项目要求）
+
+- **禁止**在 **`main`** 上做日常开发再直接推送；**一律**先 `git fetch`、同步 `main` 后 `git checkout -b feature/…`（或 `fix/`、`docs/`），在**功能分支**上改代码/文档，再向 `main` **提 PR**。
+- **原因**：多人或机器都在 `main` 上提交会导致 **`push rejected`**，并频繁需要 **`git pull --rebase`**；规范在分支上工作可避免把共享分支当个人开发线。
+- **完整约定**（含 Agent/Cursor）：**[agentfuture/CONTRIBUTING.md §0](agentfuture/CONTRIBUTING.md)**。
+
 ## 自动推送：已配置，直接用
 
 - **提交后自动推送**：`.git/hooks/post-commit` 会在每次 `git commit` 后自动 `git push`；依次加载 **`$ENV_FILE`、仓库根 `.env`、`agentfuture/.env`、`$HOME/.env`**。  
@@ -35,4 +41,4 @@
 
 ---
 
-**最后更新**: 2026-04（主号 CHENXI750328AI_* 与 hook 多文件加载）
+**最后更新**: 2026-03（补充 Git 分支项目要求，见 CONTRIBUTING §0）
