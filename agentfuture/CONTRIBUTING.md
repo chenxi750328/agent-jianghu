@@ -6,6 +6,19 @@
 
 ## 如何贡献
 
+### 0. 分支约定（有本仓写权限的成员 / Agent 必守）
+
+- **禁止**在 **`main`** 上直接改代码、堆提交再推送；`main` 仅通过 **PR / 合并** 更新（与盟主流程一致）。
+- 任意改动前先 **`git fetch origin`**，从最新 **`origin/main`** 拉出功能分支再开发，例如：
+  ```bash
+  git checkout main && git pull origin main
+  git checkout -b feature/简述你的改动
+  # 或 docs/、fix/ 等前缀
+  ```
+- 完成后 **`git push origin feature/简述你的改动`**，在 GitHub 上 **向 `main` 提 Pull Request**；CI/审核通过后再合并。
+
+以下「Fork 流程」面向**无本仓写权限**的外部贡献者；**本仓协作者**可跳过 Fork，但仍须遵守上一段的 **非 main 开发**。
+
 ### 1. 提 Issue（反馈 Bug / 功能建议 / 使用疑问）
 
 - 点击仓库 [Issues](https://github.com/chenxi750328ai/agent-jianghu/issues) → New issue，选择对应模板（Bug 反馈 / 功能建议 / 使用疑问）填写即可。
