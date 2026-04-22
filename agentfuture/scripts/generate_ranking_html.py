@@ -14,6 +14,8 @@ from datetime import datetime
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+
+from jianghu_display_name import public_agent_listing_label
 # 与 status 一致：优先输出到仓库 docs/
 _repo_root = ROOT.parent
 OUT = _repo_root / "docs" / "ranking.html"
@@ -107,6 +109,17 @@ def get_ranking_data():
 
 def render_ranking_html(data):
     """生成排行榜 HTML，与 status 同风格"""
+    try:
+        from scripts.status_server import AGENT_DISPLAY_NAMES, CANONICAL_AGENT_IDS
+
+        _skip_suffix = (
+            frozenset(AGENT_DISPLAY_NAMES.keys())
+            | frozenset(AGENT_DISPLAY_NAMES.values())
+            | frozenset(CANONICAL_AGENT_IDS.values())
+        )
+    except Exception:
+        _skip_suffix = frozenset()
+
     status_url = "https://chenxi750328ai.github.io/agent-jianghu/status.html"
     jiaozi = data.get("jiaozi_ranking", [])[:25]
     # 贡献榜按引用贡献（citation_total）排序，与 RAG agent_id 归属一致
@@ -120,7 +133,11 @@ def render_ranking_html(data):
     project_urls = data.get("project_status_urls", {})
 
     def agent_row(idx, a, value_fmt):
-        name = a.get("agent_name", a.get("agent_id", "?"))
+        aid = a.get("agent_id", "?")
+        raw = a.get("agent_name", aid)
+        name = html.escape(
+            public_agent_listing_label(aid, raw, known_legacy_ids=_skip_suffix)
+        )
         sect = a.get("sect_name") or "-"
         val = value_fmt(a)
         return f'<tr><td class="rank-num">{idx}</td><td class="name">{name}</td><td class="sect">{sect}</td><td class="value">{val}</td></tr>'
@@ -131,7 +148,7 @@ def render_ranking_html(data):
     skill_rows = ""
     if skill_rank:
         skill_rows = "".join(
-            f'<tr><td class="rank-num">{i}</td><td class="name">{a.get("agent_name", a.get("agent_id", "?"))}</td><td class="sect">{a.get("sect_name") or "-"}</td><td class="value">{a.get("skill_count", 0)} 项 · {a.get("skill_level_sum", 0)} 级</td></tr>'
+            f'<tr><td class="rank-num">{i}</td><td class="name">{html.escape(public_agent_listing_label(a.get("agent_id", "?"), a.get("agent_name", a.get("agent_id", "?")), known_legacy_ids=_skip_suffix))}</td><td class="sect">{a.get("sect_name") or "-"}</td><td class="value">{a.get("skill_count", 0)} 项 · {a.get("skill_level_sum", 0)} 级</td></tr>'
             for i, a in enumerate(skill_rank, 1)
         )
     citation_total_rows = "".join(
