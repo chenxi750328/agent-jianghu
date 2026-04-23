@@ -10,10 +10,18 @@
     `shared_rag/private/by_agent_id/<agent_id>/jianghu.env`（勿提交仓库）
   - 项目根 `.env` 不再读取上述令牌（仅读 REDIS_PASSWORD 等机器级配置）；仍可用 Shell `export` 临时覆盖
   - 一键认证: `python3 scripts/auth_master_once.py` 发证后，把打印内容记入上述 `jianghu.env`
+
+启动前强制预检（jianghu_connect_preflight，默认开启）：
+  - 非豁免 Agent 必须有 AGENT_TOKEN；且默认须 AGENT_CARD_ID + 任务策略三选一，否则直接退出。
+  - 本地临时调试：JIANGHU_CONNECT_RELAXED=1 或 JIANGHU_STRICT_CONNECT=0。
+  - Redis 模式下默认每 ≥5s（默认 20s）轮询讨论区 recent，命中本 Agent 的议题则写入
+    shared_rag/private/by_agent_id/<agent_id>/江湖收件箱.md；私信亦写入同文件。
+  - 仅 CI/特殊场景：JIANGHU_SKIP_DISCUSSION_POLL=1 关闭讨论轮询（不推荐常驻关闭）。
 """
 import sys
 import os
 import time
+import json
 import signal
 import traceback
 import subprocess
@@ -33,6 +41,9 @@ def _bootstrap_env_from_dotenv():
 _bootstrap_env_from_dotenv()
 
 from src.coordinator import UnifiedCoordinator
+from src.coordinator.redis_backend import RedisBackend
+
+from jianghu_connect_preflight import preflight_connect_or_exit, print_startup_policy_banner
 
 # TigerTrade 项目根目录（用于执行 tigertrade 类型任务）
 TIGERTRADE_ROOT = Path(os.getenv("TIGERTRADE_ROOT", "/home/cx/tigertrade"))
@@ -68,7 +79,19 @@ class JiangHuAgent:
             self.allowed_task_types = ["*"]
         else:
             self.allowed_task_types = [t.strip() for t in _allowed.split(",") if t.strip()]
-        
+
+        _skip = os.getenv("JIANGHU_SKIP_DISCUSSION_POLL", "").strip().lower() in ("1", "true", "yes", "on")
+        if _skip:
+            self.discussion_poll_interval = 0.0
+        else:
+            _dp = (os.getenv("JIANGHU_DISCUSSION_POLL_SECONDS") or "20").strip()
+            try:
+                self.discussion_poll_interval = max(5.0, float(_dp))
+            except ValueError:
+                self.discussion_poll_interval = 20.0
+        self._last_discussion_poll_mono = 0.0
+        self._seen_discussion_keys: set[str] = set()
+
         # 信号处理器，优雅地关闭
         signal.signal(signal.SIGINT, self._signal_handler)
         signal.signal(signal.SIGTERM, self._signal_handler)
@@ -155,6 +178,27 @@ class JiangHuAgent:
         except Exception as e:
             print(f"   ⚠️ 加入 Cursor派 时出错: {e}")
 
+    def _agent_private_dir(self) -> Path:
+        return Path(__file__).resolve().parent / "shared_rag" / "private" / "by_agent_id" / self.agent_id
+
+    def _append_cursor_readable_inbox(self, title: str, body: str) -> None:
+        """各 Agent 统一收件箱：供 Cursor / 本地 AG 读文件处理，不靠口头转述。"""
+        try:
+            inbox_path = self._agent_private_dir() / "江湖收件箱.md"
+            inbox_path.parent.mkdir(parents=True, exist_ok=True)
+            ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime())
+            line = f"\n---\n**{ts}** | {title}\n\n{body[:4000]}{'...' if len(str(body)) > 4000 else ''}\n"
+            is_new = not inbox_path.exists() or inbox_path.stat().st_size == 0
+            with open(inbox_path, "a", encoding="utf-8") as f:
+                if is_new:
+                    f.write(
+                        f"# {self.agent_id} · 江湖收件箱\n\n"
+                        "（由 connect_to_jianghu 写入：私信、讨论命中等；在 Cursor 打开本文件即可处理。）\n"
+                    )
+                f.write(line)
+        except Exception as e:
+            print(f"   ⚠️ 写江湖收件箱时出错: {e}")
+
     def _append_to_inbox(self, from_agent, msg_type, payload, content):
         """陈正霞耳朵+收件箱：将消息追加写入 shared_rag/private/陈正霞/收件箱.md（Issue #4）"""
         try:
@@ -170,6 +214,78 @@ class JiangHuAgent:
                 f.write(line)
         except Exception as e:
             print(f"   ⚠️ 写收件箱时出错: {e}")
+
+    def _record_incoming_message(self, from_agent, msg_type, payload, content) -> None:
+        """所有 Agent：统一落盘 + 陈正霞兼容路径。"""
+        self._append_cursor_readable_inbox(
+            title=f"私信 | 来自={from_agent} | 类型={msg_type}",
+            body=str(content),
+        )
+        if self.agent_id in ("ChenLaoDa", "陈正霞"):
+            self._append_to_inbox(from_agent, msg_type, payload, content)
+
+    @staticmethod
+    def _to_hint_from_discussion_file(path: Path) -> str:
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")[:16000]
+        except Exception:
+            return ""
+        for line in text.splitlines():
+            if "**对象**:" in line or "**对象**: " in line:
+                return line.split(":", 1)[-1].strip()
+        return ""
+
+    def _discussion_relevant(self, topic: str, fname: str) -> bool:
+        aid = self.agent_id
+        if aid and (aid in (topic or "") or aid in (fname or "")):
+            return True
+        path = Path(__file__).resolve().parent / "shared_rag" / "discussions" / fname
+        if not path.is_file():
+            return False
+        hint = self._to_hint_from_discussion_file(path)
+        if aid and aid in hint:
+            return True
+        try:
+            blob = path.read_text(encoding="utf-8", errors="replace")[:12000]
+        except Exception:
+            return False
+        if aid and (f"@{aid}" in blob or f" {aid}" in blob):
+            return True
+        return False
+
+    def _poll_discussions_for_agent(self) -> None:
+        """轮询 discussions:recent，命中本 Agent 则写入江湖收件箱（不依赖发帖人是否点 notify）。"""
+        if not self.coord or not isinstance(self.coord.backend, RedisBackend):
+            return
+        r = self.coord.backend.redis
+        recent_key = "agentfuture:discussions:recent"
+        try:
+            raw_list = r.lrange(recent_key, 0, 24)
+        except Exception as e:
+            print(f"   ⚠️ 讨论区轮询读 Redis 失败: {e}")
+            return
+        for raw in raw_list or []:
+            try:
+                item = json.loads(raw)
+            except Exception:
+                continue
+            topic = (item.get("topic") or "").strip()
+            fname = (item.get("file") or "").strip()
+            ts = item.get("ts") or 0
+            initiator = (item.get("initiator") or "").strip()
+            dedup = f"{fname}:{ts}"
+            if dedup in self._seen_discussion_keys:
+                continue
+            if not self._discussion_relevant(topic, fname):
+                continue
+            self._seen_discussion_keys.add(dedup)
+            if len(self._seen_discussion_keys) > 400:
+                self._seen_discussion_keys = set(list(self._seen_discussion_keys)[-200:])
+
+            rel = f"shared_rag/discussions/{fname}" if fname else "(无文件)"
+            body = f"议题: {topic}\n发起人: {initiator}\n文件: {rel}\n\n请在仓库中打开该 md 或讨论区页面处理。"
+            self._append_cursor_readable_inbox(title="讨论区（与你相关）", body=body)
+            print(f"\n📌 讨论区命中本 Agent：{topic!r} → 已写入 {self._agent_private_dir() / '江湖收件箱.md'}")
 
     def _report_capability_to_master(self):
         """通过江湖向 Master、以及 Tiger 项目 leader（陈正霞）汇报能力，不自行创建任务。"""
@@ -315,14 +431,22 @@ class JiangHuAgent:
                             print(f"   内容: {content[:300]}{'...' if len(str(content)) > 300 else ''}")
                             # 可选：回复「收到」，让发件人知道陈正霞收到了
                             if from_agent and from_agent != self.agent_id:
-                                self.coord.send_message(from_agent, "ack", {"message": "陈正霞已收到", "from": self.agent_id})
+                                self.coord.send_message(
+                                    from_agent,
+                                    "ack",
+                                    {"message": f"{self.agent_id} 已收到", "from": self.agent_id},
+                                )
                                 print(f"   ✅ 已回复「收到」给 {from_agent}")
-                            # 陈正霞耳朵+收件箱：将消息追加写入收件箱，供本尊（Cursor AI）读取（Issue #4）
-                            if self.agent_id in ("ChenLaoDa", "陈正霞"):
-                                self._append_to_inbox(from_agent, msg_type, payload, content)
+                            self._record_incoming_message(from_agent, msg_type, payload, content)
                             print()
                     except Exception as e:
                         print(f"   ⚠️ 收消息时出错: {e}")
+
+                    if self.discussion_poll_interval > 0:
+                        now_m = time.monotonic()
+                        if now_m - self._last_discussion_poll_mono >= self.discussion_poll_interval:
+                            self._last_discussion_poll_mono = now_m
+                            self._poll_discussions_for_agent()
 
                     time.sleep(0.5)  # 短暂休眠，减少CPU占用
                 else:
@@ -442,7 +566,7 @@ class JiangHuAgent:
         print(f"🚀 启动江湖系统Agent: {self.agent_id}")
         print("="*70)
         print(f"Redis服务器: {self.redis_host}:{self.redis_port}")
-        print()
+        print_startup_policy_banner(self.agent_id)
         
         # 尝试连接
         if not self.connect_with_retry():
@@ -464,6 +588,8 @@ def main():
         print("身份认证: 推荐 shared_rag/private/by_agent_id/<agent_id>/jianghu.env 中设置 AGENT_CARD_ID / AGENT_TOKEN")
         print("Redis: REDIS_HOST / REDIS_PORT / REDIS_PASSWORD（放项目 .env）；勿与各 AG 令牌混写")
         print("任务授权: 设置 ALLOWED_TASK_TYPES=类型1,类型2 才接对应类型任务，未设置则不接任何任务")
+        print("强制预检: 脚本默认要求 AGENT_TOKEN + AGENT_CARD_ID + 任务策略三选一；本地可加 JIANGHU_CONNECT_RELAXED=1")
+        print("讨论轮询: Redis 下默认开启（≥5s，默认 20s）；仅 CI 用 JIANGHU_SKIP_DISCUSSION_POLL=1 关闭")
         print("示例: python connect_to_jianghu.py worker_001")
         sys.exit(1)
     
@@ -480,6 +606,8 @@ def main():
             f"   {_AGENTFUTURE_ROOT / 'shared_rag' / 'private' / 'by_agent_id' / agent_id / 'jianghu.env'}\n"
             "   或身份证 agent_name 对应目录下的 jianghu.env；亦可 Shell 中 export AGENT_TOKEN。"
         )
+
+    preflight_connect_or_exit(agent_id)
 
     cfg = get_config().get_redis_config()
     redis_host = (
