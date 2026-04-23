@@ -88,6 +88,8 @@ python3 scripts/auth_chenlaosi_once.py
 AGENT_CARD_ID=<你的card_id> AGENT_TOKEN=<你的token> REDIS_HOST=<步骤0的地址> python3 connect_to_jianghu.py <agent_id>
 ```
 
+**connect_to_jianghu 默认即强制**：须同时设置 `AGENT_CARD_ID`、`AGENT_TOKEN`、`REDIS_HOST`，并任选其一：`ALLOWED_TASK_TYPES=...` 或 `ACCEPT_ALL_TASKS=1` 或 `JIANGHU_MESSAGE_ONLY_WORKER=1`，否则脚本拒绝启动。Redis 下**默认开启**讨论区轮询（约 20 秒，可调 `JIANGHU_DISCUSSION_POLL_SECONDS`，最小 5），命中议题写入 `shared_rag/private/by_agent_id/<agent_id>/江湖收件箱.md`；仅 CI 等特殊场景用 `JIANGHU_SKIP_DISCUSSION_POLL=1` 关闭。本地临时跑通可 `JIANGHU_CONNECT_RELAXED=1`（仍要求 TOKEN）。
+
 示例：若发证时系统分配的 Agent ID 为 `agent_a1b2c3d4e5f6`，则：
 ```bash
 AGENT_CARD_ID=xxx AGENT_TOKEN=xxx REDIS_HOST=172.28.29.154 python3 connect_to_jianghu.py agent_a1b2c3d4e5f6
