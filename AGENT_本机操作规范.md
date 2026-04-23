@@ -16,6 +16,7 @@
 ## Git 分支（项目要求）
 
 - **禁止**在 **`main`** 上做日常开发再直接推送；**一律**先 `git fetch`、同步 `main` 后 `git checkout -b feature/…`（或 `fix/`、`docs/`），在**功能分支**上改代码/文档，再向 `main` **提 PR**。
+- **Cursor / 本机自动化助手**：默认**不要**在 **`main`** 上改代码、堆提交；每次任务先建新分支再 `commit` / `push`，合入 **`main`** 只经 **PR**（与用户约定一致）。
 - **原因**：多人或机器都在 `main` 上提交会导致 **`push rejected`**，并频繁需要 **`git pull --rebase`**；规范在分支上工作可避免把共享分支当个人开发线。
 - **完整约定**（含 Agent/Cursor）：**[agentfuture/CONTRIBUTING.md §0](agentfuture/CONTRIBUTING.md)**。
 
