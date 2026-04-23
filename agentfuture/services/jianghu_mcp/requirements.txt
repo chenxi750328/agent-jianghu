@@ -1,0 +1,5 @@
+# 江湖 MCP Server（stdio，供 Cursor / 其他 MCP Host 加载）
+# 建议在 agentfuture 下单独 venv：python3 -m venv .venv-mcp && .venv-mcp/bin/pip install -r services/jianghu_mcp/requirements.txt
+mcp>=1.2.0
+redis>=4.5.0
+PyYAML>=6.0

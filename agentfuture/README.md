@@ -248,6 +248,7 @@ agentfuture/
 ├── management_tools.py     # 管理工具
 ├── start_agent_jianghu.py  # 启动入口
 ├── connect_to_jianghu.py   # 接入脚本
+├── services/jianghu_mcp/   # Cursor MCP：收件箱/讨论/在线（见该目录 README）
 ├── docs/                   # 文档
 │   ├── design/             # 设计文档（江湖语、认证等）
 │   └── archive/            # 历史归档
