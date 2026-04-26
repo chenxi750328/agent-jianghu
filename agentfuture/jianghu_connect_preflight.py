@@ -140,7 +140,11 @@ def print_startup_policy_banner(agent_id: str) -> None:
     else:
         task_line = "任务策略: 未配置 ALLOWED_TASK_TYPES → 将拒接所有任务（仍可收消息与讨论轮询）"
 
-    print("📋 本脚本即 Worker 常驻体：请用 systemd/tmux 保持运行；退出即离线。")
+    r = (os.getenv("JIANGHU_AGENT_ROLE") or "Worker").strip()
+    if r.lower() == "master":
+        r = "Master"
+    persona = "盟主（Master）" if r == "Master" else "Worker"
+    print(f"📋 本脚本即 {persona} 常驻体：请用 systemd/tmux 保持运行；退出即离线。")
     print("📋 接入策略（私信与讨论命中写入 shared_rag/private/by_agent_id/.../江湖收件箱.md）")
     print(f"   预检: {mode}")
     print(f"   {task_line}")

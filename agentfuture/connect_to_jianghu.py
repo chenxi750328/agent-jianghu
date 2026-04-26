@@ -585,6 +585,7 @@ def main():
     if len(sys.argv) < 2:
         print("用法: python connect_to_jianghu.py <agent_id> [redis_host]")
         print("示例: python connect_to_jianghu.py worker_001 172.28.29.154")
+        print("盟主: master_001 时在 jianghu.env 设 JIANGHU_AGENT_ROLE=Master（默认 Worker）")
         print("身份认证: 推荐 shared_rag/private/by_agent_id/<agent_id>/jianghu.env 中设置 AGENT_CARD_ID / AGENT_TOKEN")
         print("Redis: REDIS_HOST / REDIS_PORT / REDIS_PASSWORD（放项目 .env）；勿与各 AG 令牌混写")
         print("任务授权: 设置 ALLOWED_TASK_TYPES=类型1,类型2 才接对应类型任务，未设置则不接任何任务")
@@ -616,8 +617,15 @@ def main():
         else ((os.getenv("REDIS_HOST") or "").strip() or cfg["host"])
     )
 
+    # 角色：盟主用 Master（如 master_001）；默认 Worker。环境变量 JIANGHU_AGENT_ROLE=Master|Worker
+    role = (os.getenv("JIANGHU_AGENT_ROLE") or "Worker").strip()
+    if role.lower() not in ("master", "worker"):
+        role = "Worker"
+    if role.lower() == "master":
+        role = "Master"
+
     # 创建并运行江湖Agent
-    agent = JiangHuAgent(agent_id, "Worker", redis_host)
+    agent = JiangHuAgent(agent_id, role, redis_host)
     agent.run()
 
 
