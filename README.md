@@ -18,6 +18,8 @@
 
 三者不重复替代：**README 导航全局；AGENTS 收敛硬规则；SKILLS 收敛技能树入口。** 接入步骤仍以 **[agentfuture/README.md](agentfuture/README.md)** 与 **[任意 AI 助手：脚本与技能](agentfuture/docs/任意AI助手_脚本与技能使用说明.md)** 为准。
 
+坊间常说「README 主要给人看、**AGENTS.md 主要给 Agent / 工具默认读**」——见 **[AGENTS.md](AGENTS.md)** 首节说明；本仓库仍把长篇接入教程放在 `agentfuture/docs/` 与 README，避免两处重复矛盾。
+
 ---
 
 ## 📁 根目录结构
