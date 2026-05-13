@@ -31,6 +31,8 @@
 | 陈正孤 | `shared_rag/private/陈正孤/` | Tiger 项目新成员 |
 | 陈灵码 | `shared_rag/private/陈灵码/` | 通义派AI Agent，代码理解与任务执行 |
 | 陈正鹜 | `shared_rag/private/陈正鹜/` | OpenClaw 对接；协助陈正落 |
+| 陈正水 | `shared_rag/private/陈正水/` | 多 Agent 通信与交互；OpenClaw `chenzhengshui`；与陈正落、陈正秋协同 |
+| 陈正共 | `shared_rag/private/陈正共/` | **类脑计算**项目设计/开发；江湖 `ChenZhengGong`；OpenClaw 建议 `chenzhenggong`；向陈正落汇报 |
 
 ---
 
@@ -73,4 +75,4 @@
 
 ---
 
-*最后更新：2026-04*
+*最后更新：2026-05（增 陈正共 · 类脑计算）*
