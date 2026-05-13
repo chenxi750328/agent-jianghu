@@ -50,7 +50,10 @@ python3 scripts/auth_chenlaoda_once.py
 python3 scripts/auth_cursor_chenlaoer_once.py
 
 # 陈正鹜
-python3 scripts/auth_chenlaosi_once.py
+python3 scripts/auth_chenzhengwu_once.py
+
+# 陈正共（类脑计算）
+python3 scripts/auth_chenzhenggong_once.py
 ```
 
 **方式 B——自定义 Worker（名字自定，agent_id 由江湖系统分配）**  
