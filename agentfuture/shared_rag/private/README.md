@@ -33,6 +33,7 @@
 | 陈正鹜 | `shared_rag/private/陈正鹜/` | OpenClaw 对接；协助陈正落 |
 | 陈正水 | `shared_rag/private/陈正水/` | 多 Agent 通信与交互；OpenClaw `chenzhengshui`；与陈正落、陈正秋协同 |
 | 陈正共 | `shared_rag/private/陈正共/` | **类脑计算**项目设计/开发；江湖 `ChenZhengGong`；OpenClaw 建议 `chenzhenggong`；向陈正落汇报 |
+| 陈方锦 | `shared_rag/private/陈方锦/` | **项目评审**（横向）；覆盖江湖/Tiger/类脑计算；江湖 `ChenFangJin`；OpenClaw `chenfangjin`；后端 `claude-sonnet-4-6` |
 
 ---
 
