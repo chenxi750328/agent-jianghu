@@ -4,6 +4,8 @@
 import http from 'node:http';
 import { URL } from 'node:url';
 
+import { tryAgHealthRoutes } from './monitor/http_health.js';
+
 const RUN_INDEX_KEY = 'workflow:runs';
 
 /** @type {import('ioredis').default | null} */
@@ -95,6 +97,12 @@ export function createStatusHttpServer(port = 19801) {
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url || '/', `http://${req.headers.host}`);
+      const healthHandled = await tryAgHealthRoutes(req, res, redisRef, url).catch(
+        () => false
+      );
+      if (healthHandled) {
+        return;
+      }
       if (req.method === 'GET' && url.pathname === '/api/workflow/status') {
         const rows = await listRecentRuns();
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
@@ -122,7 +130,10 @@ export function createStatusHttpServer(port = 19801) {
   });
 
   server.listen(port, () => {
-    console.log(`[status] HTTP status UI http://127.0.0.1:${port}/api/workflow/status`);
+    console.log(
+      `[status] HTTP status UI http://127.0.0.1:${port}/api/workflow/status`
+    );
+    console.log(`[status] AG health board http://127.0.0.1:${port}/health.html`);
   });
 
   return server;

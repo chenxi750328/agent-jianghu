@@ -8,6 +8,8 @@ import path from 'node:path';
 
 import { loadRules, startEngine } from './engine.js';
 import * as status from './status.js';
+import { scanHeartbeatsOnce } from './monitor/scanner.js';
+import { SCAN_INTERVAL_MS } from './monitor/keys.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const RULES_DIR = path.join(__dirname, 'rules');
@@ -58,6 +60,16 @@ async function main() {
   process.once('SIGINT', () => void gracefulShutdown('SIGINT'));
 
   await startEngine({ redis, rules });
+
+  setInterval(() => {
+    scanHeartbeatsOnce(redis)
+      .then((info) => {
+        if (process.env.AG_HEALTH_SCAN_LOG === '1') {
+          console.log('[health-scan]', info);
+        }
+      })
+      .catch((e) => console.warn('[health-scan]', e.message));
+  }, SCAN_INTERVAL_MS);
 }
 
 main().catch((e) => {
