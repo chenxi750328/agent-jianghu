@@ -3,7 +3,8 @@
  */
 import fetch from 'node-fetch';
 
-const DEFAULT_BASE = 'http://127.0.0.1:18789';
+/** 完整 POST 地址（与 bridge.js `/spawn` 对齐）；可用 OPENCLAW_API_URL 覆盖。 */
+const DEFAULT_SPAWN_URL = 'http://127.0.0.1:19802/spawn';
 
 export async function dispatchStage(
   {
@@ -16,8 +17,7 @@ export async function dispatchStage(
   },
   fetchImpl = fetch
 ) {
-  const base = (process.env.OPENCLAW_API_URL || DEFAULT_BASE).replace(/\/$/, '');
-  const url = `${base}/api/sessions/spawn`;
+  const url = (process.env.OPENCLAW_API_URL || DEFAULT_SPAWN_URL).replace(/\/$/, '');
 
   const taskLines = [
     `[workflow:${workflowId}] stage="${stageName}" action="${action}"`,
@@ -25,10 +25,12 @@ export async function dispatchStage(
   ];
   const task = taskLines.join('\n');
 
+  // taskName must match [a-z][a-z0-9_]* (max 64 chars)
+  const safeName = `wf_${workflowId}_${stageName}`.replace(/[^a-z0-9_]/gi,'_').toLowerCase().slice(0,64);
   const body = {
     agentId,
     task,
-    taskName: `workflow:${workflowId}:${stageName}`,
+    taskName: safeName,
   };
 
   const ctrl = new AbortController();
