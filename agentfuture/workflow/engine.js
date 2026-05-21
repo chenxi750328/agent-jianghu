@@ -150,9 +150,13 @@ export async function startEngine({ redis, rules }) {
   });
   await ensureGroup(redis, streamKey, group);
 
+  // 独立连接：避免 BRPOP(0) 和 XREADGROUP BLOCK 互斥
+  const streamRedis = redis.duplicate();
+  const queueRedis = redis.duplicate();
+
   async function queueLoop() {
     while (true) {
-      const popped = await redis.brpop(queueKey, 0);
+      const popped = await queueRedis.brpop(queueKey, 0);
       const [, raw] = popped;
       let job;
       try {
@@ -172,7 +176,7 @@ export async function startEngine({ redis, rules }) {
   async function streamLoop() {
     while (true) {
       try {
-        const resp = await redis.xreadgroup(
+        const resp = await streamRedis.xreadgroup(
           'GROUP',
           group,
           consumer,
