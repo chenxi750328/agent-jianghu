@@ -1,0 +1,16 @@
+{
+  "id": "ag_health_monitor",
+  "name": "AG健康监控",
+  "trigger": {
+    "source": "human_chat",
+    "pattern": "健康|health|监控|monitor"
+  },
+  "stages": [
+    {"name": "需求分析", "agent": "chenzhengtian", "action": "analyze_health_requirements"},
+    {"name": "架构设计", "agent": "chenzhengchang", "action": "design_architecture"},
+    {"name": "方案评审", "agent": "claude-agent", "action": "review_design"},
+    {"name": "代码开发", "agent": "cursor-agent", "action": "develop_code"},
+    {"name": "测试验收", "agent": "llama-agent", "action": "test_and_verify"}
+  ],
+  "escalation": {"max_retries": 3, "timeout_seconds": 300, "alert_to": "feishu"}
+}
