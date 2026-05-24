@@ -24,6 +24,28 @@ function randomSimKey() {
   return `sim-${randomBytes(6).toString('hex')}`;
 }
 
+// 并发控制：防止 36 个并发 /spawn 同时启动 36 个 openclaw 子进程塞爆 gateway session pool
+// ACP cursor pool 只有 2 个槽，bridge 必须排队，不能无限制并发
+const MAX_CONCURRENT_SPAWNS = 2;
+let activeSpawns = 0;
+const spawnQueue = [];
+
+function enqueueSpawn(fn) {
+  return new Promise((resolve, reject) => {
+    const run = async () => {
+      activeSpawns++;
+      try { resolve(await fn()); }
+      catch (e) { reject(e); }
+      finally {
+        activeSpawns--;
+        if (spawnQueue.length > 0) spawnQueue.shift()();
+      }
+    };
+    if (activeSpawns < MAX_CONCURRENT_SPAWNS) run();
+    else spawnQueue.push(run);
+  });
+}
+
 /** 懒初始化 Redis 客户端（bridge 进程独立连接，不依赖 index.js） */
 let _redis = null;
 function getRedis() {
@@ -94,7 +116,7 @@ function readBody(req, maxLen = 512 * 1024) {
 }
 
 /** 避免 E2BIG：ARG_MAX 足够大但 openclaw 二进制内部 _SC_ARG_MAX/argv 拼接有限，保守截断 --message */
-const BRIDGE_TASK_MAX_UTF8_BYTES = 12 * 1024;
+const BRIDGE_TASK_MAX_UTF8_BYTES = 128 * 1024;
 
 function truncateUtf8Bytes(str, maxBytes) {
   const s = String(str ?? '');
@@ -204,7 +226,16 @@ async function spawnOpenclaw(agentId, task, taskName, runId, stageName) {
       message = await overflowToRedis(message, runId, stageName);
     }
     const args = ['agent', '--agent', agentId, '--message', message, '--json'];
-    const child = spawn('openclaw', args, { stdio: ['ignore', 'pipe', 'pipe'], timeout: GATEWAY_TIMEOUT_MS });
+    const spawnBin = process.env.OPENCLAW_SPAWN_BIN || '/home/cx/bin/openclaw-run-as-cx';
+    const child = spawn(spawnBin, args, {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: GATEWAY_TIMEOUT_MS,
+      env: {
+        ...process.env,
+        OPENCLAW_STATE_DIR: process.env.OPENCLAW_STATE_DIR || '/root/.openclaw',
+        OPENCLAW_CONFIG_PATH: process.env.OPENCLAW_CONFIG_PATH || '/root/.openclaw/openclaw.json',
+      },
+    });
     let out = '';
     let err = '';
     child.stdout.on('data', (d) => {
@@ -385,6 +416,11 @@ export function createBridgeServer() {
       res.end(JSON.stringify(obj));
     };
     try {
+      // PIPE-003 fix: /health endpoint for watchdog checks (returns 200 without requiring valid payload)
+      if (req.method === 'GET' && req.url === '/health') {
+        send(200, { status: 'ok', service: 'workflow-bridge', port: PORT });
+        return;
+      }
       if (req.method === 'POST' && req.url === '/spawn') {
         const raw = await readBody(req).catch(() => '');
         let body = null;
@@ -406,7 +442,7 @@ export function createBridgeServer() {
           return;
         }
 
-        const result = await handleSpawn(agentId, task, taskName, runId, stageName);
+        const result = await enqueueSpawn(() => handleSpawn(agentId, task, taskName, runId, stageName));
         send(result.status === 'accepted' ? 200 : 500, result);
         return;
       }
@@ -433,4 +469,22 @@ if (isCliMain) {
   server.listen(PORT, '127.0.0.1', () =>
     console.log(`openclaw bridge listening http://127.0.0.1:${PORT}/spawn`)
   );
+
+  // PIPE-003 fix: graceful shutdown on SIGTERM/SIGINT
+  // 原来缺少此 handler，导致 systemctl stop 发 SIGTERM 后进程不退出，
+  // watchdog 超时改用 kill -9，bridge 以 signal 方式退出 → Restart=on-failure 触发
+  async function bridgeGracefulShutdown(sig) {
+    console.log(`[bridge] shutdown ${sig}`);
+    server.close(() => {
+      console.log('[bridge] HTTP server closed, exiting');
+      process.exit(0);
+    });
+    // 强制 10s 后退出，防止活跃连接阻塞退出
+    setTimeout(() => {
+      console.log('[bridge] force exit after 10s timeout');
+      process.exit(0);
+    }, 10000).unref();
+  }
+  process.once('SIGTERM', () => void bridgeGracefulShutdown('SIGTERM'));
+  process.once('SIGINT', () => void bridgeGracefulShutdown('SIGINT'));
 }

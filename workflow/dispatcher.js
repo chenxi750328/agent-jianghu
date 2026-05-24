@@ -343,7 +343,7 @@ export async function dispatchStage(
 
   const orAppend =
     isOrTriageFeatureSourceWorkflow(workflowId) &&
-    (stageName === '需求分析' || stageName === '设计拆解')
+    (stageName === '需求分析' || stageName === '设计拆解' || stageName === '方案评审')
       ? orTriageFunctionalUnitsPromptAppend()
       : '';
 
