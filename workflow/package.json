@@ -1,0 +1,23 @@
+{
+  "name": "agentfuture-workflow",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "test": "vitest run tests"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ioredis": "^5.4.2",
+    "node-fetch": "^3.3.2",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "ioredis-mock": "^8.13.1",
+    "vitest": "^4.1.7"
+  }
+}
