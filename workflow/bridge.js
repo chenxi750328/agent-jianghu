@@ -13,6 +13,12 @@ import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import Redis from 'ioredis';
 import { extractJsonFenceFeatureUnits } from './feature-generator.js';
+import {
+  checkBudgetBeforeSpawn,
+  pushBlockLog,
+  recordSpawnUsage,
+  utcDateString,
+} from './token-audit.js';
 
 const PORT = Number(process.env.OPENCLAW_BRIDGE_PORT ?? 19802);
 const GATEWAY_TIMEOUT_MS = Math.max(
@@ -52,8 +58,16 @@ function getRedis() {
   if (_redis) return _redis;
   const host = process.env.REDIS_HOST || '127.0.0.1';
   const port = Number(process.env.REDIS_PORT || '6379');
+  const db = Number(process.env.REDIS_DB || '0');
   const password = process.env.REDIS_PASSWORD || undefined;
-  _redis = new Redis({ host, port, password, maxRetriesPerRequest: null, lazyConnect: false });
+  _redis = new Redis({
+    host,
+    port,
+    db: Number.isFinite(db) ? db : 0,
+    password,
+    maxRetriesPerRequest: null,
+    lazyConnect: false,
+  });
   _redis.on('error', (e) => console.error('[bridge:redis]', e.message));
   return _redis;
 }
@@ -433,6 +447,10 @@ export function createBridgeServer() {
         const taskName = typeof body?.taskName === 'string' ? body.taskName : undefined;
         const runId = typeof body?.runId === 'string' ? body.runId.trim() : undefined;
         const stageName = typeof body?.stageName === 'string' ? body.stageName.trim() : undefined;
+        const orAnchor =
+          typeof body?.orAnchor === 'string' && body.orAnchor.trim() !== ''
+            ? body.orAnchor.trim()
+            : undefined;
 
         if (!agentId || !task.trim()) {
           send(400, {
@@ -442,7 +460,42 @@ export function createBridgeServer() {
           return;
         }
 
+        const today = utcDateString();
+        try {
+          const budget = await checkBudgetBeforeSpawn(getRedis(), {
+            agentId,
+            task,
+            orAnchor,
+          });
+          if (!budget.ok) {
+            const code = budget.kind === 'freeze' ? 'budget_freeze' : 'budget_block';
+            await pushBlockLog(getRedis(), today, {
+              code,
+              agentId,
+              orAnchor: orAnchor || null,
+              message: budget.message,
+            }).catch((e) => console.error('[bridge] pushBlockLog', e.message));
+            send(budget.kind === 'freeze' ? 503 : 403, {
+              status: 'error',
+              code,
+              message: budget.message,
+            });
+            return;
+          }
+        } catch (e) {
+          console.error('[bridge] budget check failed', e.message);
+        }
+
         const result = await enqueueSpawn(() => handleSpawn(agentId, task, taskName, runId, stageName));
+        if (result.status === 'accepted') {
+          recordSpawnUsage(getRedis(), {
+            agentId,
+            task,
+            orAnchor,
+            runId,
+            stageName,
+          }).catch((e) => console.error('[bridge] recordSpawnUsage', e.message));
+        }
         send(result.status === 'accepted' ? 200 : 500, result);
         return;
       }

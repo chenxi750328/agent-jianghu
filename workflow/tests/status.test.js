@@ -144,6 +144,24 @@ describe.skipIf(!HAS_REDIS)('POST /api/events (live Redis)', () => {
     expect(typeof json?.id === 'string' ? json.id : String(json?.id || '')).toBeTruthy();
   });
 
+  test('feat-91：同一 sourceDedupKey 在 FALLBACK 仍活跃时第二次 409', async () => {
+    const dedup = `timer|feat91_${Date.now()}`;
+    const src = `feat91_no_rule_match_${Date.now()}`;
+    const base = {
+      text: 'dedup-probe payload unlikely to match any rule regex',
+      source: src,
+      sourceDedupKey: dedup,
+    };
+    const r1 = await postJson('127.0.0.1', port, '/api/events', base);
+    expect(r1.status).toBe(200);
+    const r2 = await postJson('127.0.0.1', port, '/api/events', {
+      ...base,
+      text: 'second duplicate body',
+    });
+    expect(r2.status).toBe(409);
+    expect(String(r2.json?.busy || '')).toBe('or');
+  });
+
   test('returns 400 for invalid JSON with application/json content type', async () => {
     const bad = '{"broken": ';
     const { status, raw } = await new Promise((resolve, reject) => {

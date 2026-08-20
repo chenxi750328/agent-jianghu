@@ -12,16 +12,8 @@
     "bridge_down": {
       "label": "bridge/19802 不通、spawn 超时、EADDRINUSE",
       "required_agent": "chenzhengqiu",
-      "allowed_agents": [
-        "chenzhengqiu-flash"
-      ],
-      "forbid_agents": [
-        "cursor-agent",
-        "claude-agent",
-        "chenzhengshui"
-      ],
+      "forbid_agents": ["cursor-agent", "claude-agent", "chenzhengshui"],
       "vp_approval_exempt": true,
-      "prefer_agent": "chenzhengqiu-flash",
       "privilege": "sudo-allowlist",
       "allowed_commands": [
         "/home/cx/bin/infra-workflow-status.sh",
@@ -32,22 +24,12 @@
         "/home/cx/bin/infra-openclaw-journal.sh openclaw-gateway",
         "/home/cx/bin/infra-pm-panel-restart.sh"
       ],
-      "forbid": [
-        "kill -9",
-        "rm -rf",
-        "sudo systemctl",
-        "sudo kill"
-      ]
+      "forbid": ["kill -9", "rm -rf", "sudo systemctl", "sudo kill"]
     },
     "engine_stuck": {
       "label": "run 卡 accepted、队列积压、引擎空转",
       "required_agent": "chenzhengqiu",
-      "allowed_agents": [
-        "chenzhengqiu-flash"
-      ],
-      "forbid_agents": [
-        "cursor-agent"
-      ],
+      "forbid_agents": ["cursor-agent"],
       "vp_approval_exempt": true,
       "privilege": "sudo-allowlist",
       "allowed_commands": [
@@ -56,92 +38,49 @@
         "/home/cx/bin/infra-openclaw-journal.sh workflow-engine",
         "/home/cx/bin/infra-openclaw-journal.sh openclaw-gateway"
       ],
-      "forbid": [
-        "kill -9",
-        "rm -rf",
-        "sudo systemctl",
-        "sudo kill"
-      ],
-      "prefer_agent": "chenzhengqiu-flash"
+      "forbid": ["kill -9", "rm -rf", "sudo systemctl", "sudo kill"]
     },
     "engine_code": {
       "label": "改 workflow 源码、engine/dispatcher/bridge/status",
       "required_agent": "cursor-agent",
-      "forbid_agents": [
-        "chenzhengqiu",
-        "llama-agent"
-      ],
+      "forbid_agents": ["chenzhengqiu", "llama-agent"],
       "privilege": "cx",
-      "forbid": [
-        "sudo",
-        "kill -9",
-        "systemctl"
-      ]
+      "forbid": ["sudo", "kill -9", "systemctl"]
     },
     "arch_review": {
       "label": "方案/架构评审、TR2 材料",
       "required_agent": "claude-agent",
-      "forbid_agents": [
-        "cursor-agent",
-        "main"
-      ],
+      "forbid_agents": ["cursor-agent", "main"],
       "privilege": "cx",
-      "forbid": [
-        "sudo",
-        "systemctl"
-      ]
+      "forbid": ["sudo", "systemctl"]
     },
     "test_verify": {
       "label": "用例、集成测、feat-68 CI",
       "required_agent": "llama-agent",
-      "forbid_agents": [
-        "cursor-agent",
-        "main"
-      ],
+      "forbid_agents": ["cursor-agent", "main"],
       "privilege": "cx",
-      "forbid": [
-        "sudo",
-        "systemctl"
-      ]
+      "forbid": ["sudo", "systemctl"]
     },
     "doc_knowledge": {
       "label": "文档、知识沉淀、OR 格式规范",
-      "allowed_agents": [
-        "chenzhengchang",
-        "claude-agent"
-      ],
-      "forbid_agents": [
-        "cursor-agent"
-      ],
+      "allowed_agents": ["chenzhengchang", "claude-agent"],
+      "forbid_agents": ["cursor-agent"],
       "privilege": "cx",
-      "forbid": [
-        "sudo"
-      ]
+      "forbid": ["sudo"]
     },
     "or_format": {
       "label": "OR 格式校验、驳回规则",
       "required_agent": "claude-agent",
-      "forbid_agents": [
-        "cursor-agent",
-        "main"
-      ],
+      "forbid_agents": ["cursor-agent", "main"],
       "privilege": "cx",
-      "forbid": [
-        "sudo"
-      ]
+      "forbid": ["sudo"]
     },
     "feature_generator": {
       "label": "feature-generator / derived 链路代码",
       "required_agent": "cursor-agent",
-      "forbid_agents": [
-        "main"
-      ],
+      "forbid_agents": ["main"],
       "privilege": "cx",
-      "forbid": [
-        "sudo",
-        "systemctl",
-        "kill -9"
-      ]
+      "forbid": ["sudo", "systemctl", "kill -9"]
     },
     "inspection_readonly": {
       "label": "读报告、curl API、汇总（PM 本回合）",
@@ -152,10 +91,7 @@
     "ollama_perms": {
       "label": "Ollama 模型目录/memory sqlite 属主、embedding 不可用",
       "required_agent": "chenzhengqiu",
-      "forbid_agents": [
-        "cursor-agent",
-        "main"
-      ],
+      "forbid_agents": ["cursor-agent", "main"],
       "vp_approval_exempt": true,
       "privilege": "sudo-allowlist",
       "allowed_commands": [
@@ -163,22 +99,12 @@
         "/home/cx/bin/infra-ollama-perms-normalize.sh",
         "/home/cx/bin/infra-openclaw-perms-normalize.sh"
       ],
-      "forbid": [
-        "sudo ollama",
-        "ollama pull",
-        "kill -9",
-        "rm -rf"
-      ]
+      "forbid": ["sudo ollama", "ollama pull", "kill -9", "rm -rf"]
     },
     "market_research": {
       "label": "行业/竞品洞察",
-      "allowed_agents": [
-        "chenfangwu"
-      ],
-      "forbid_agents": [
-        "cursor-agent",
-        "main"
-      ],
+      "allowed_agents": ["chenfangwu"],
+      "forbid_agents": ["cursor-agent", "main"],
       "privilege": "cx"
     }
   },
@@ -204,9 +130,7 @@
   "high_cost_requires_vp_approval": true,
   "vp_approved_token": "vp_approved",
   "or_baseline": {
-    "forbid_workflow_id_prefix": [
-      "or_derived_"
-    ],
+    "forbid_workflow_id_prefix": ["or_derived_"],
     "require_workflow_id": "or_triage",
     "forbid_redis_manual_state": true
   }

@@ -7,6 +7,10 @@ import { randomUUID } from 'node:crypto';
 import { dispatchStageWithRetries } from './dispatcher.js';
 import { sendEscalationAlert } from './feishu_alert.js';
 import * as status from './status.js';
+import { mergeAndCommit, mergeStageOutputs, validatePatch } from './stage-commit.js';
+import { recordScanCycleTick, resolveFeatureScanIntervalMs } from './baseline-data-pipeline.js';
+import { recordScanCycleUtilizationProxy } from './utilization-saturation-dashboard.js';
+import { BUDGET_FROZEN_KEY } from './token-audit.js';
 
 function env(name, fallback) {
   const v = process.env[name];
@@ -112,6 +116,7 @@ async function processStageJob(redis, queueKey, deadLetterKey, job) {
       context: job.context || {},
       timeoutSeconds,
       runId: job.runId,
+      redis,
     },
     { maxRetries }
   );
@@ -120,12 +125,47 @@ async function processStageJob(redis, queueKey, deadLetterKey, job) {
     const summary = typeof res.summary === 'string' ? res.summary : '';
     const functionalUnits =
       Array.isArray(res.functionalUnits) && res.functionalUnits.length ? res.functionalUnits : undefined;
-    const nextContext = appendStageOutput(job.context, {
+    const patchRow = {
       stage: stage.name,
       agent: stage.agent,
       summary,
       ...(functionalUnits ? { functionalUnits } : {}),
-    });
+    };
+
+    /** @type {Record<string, unknown>} */
+    let nextContext;
+    if (stage.action === 'design_breakdown') {
+      const vr = validatePatch(patchRow);
+      if (!vr.ok) {
+        const err = new Error(String(vr.detail || vr.code));
+        console.error('[engine] design_breakdown patch invalid', job.runId, vr.code, vr.detail);
+        await status.updateStageProgress(job.runId, {
+          state: 'failed',
+          error: err.message,
+        });
+        const qr = Number(job.queueRetryCount ?? 0);
+        if (qr < maxRetries) {
+          await enqueueFirstStage(redis, queueKey, { ...job, queueRetryCount: qr + 1 });
+          console.warn('[engine] re-queued invalid patch stage', job.runId, stage.name, qr + 1);
+          return;
+        }
+        await redis.sadd(deadLetterKey, JSON.stringify(job));
+        console.error('[engine] dead-letter invalid patch', job.runId, stage.name);
+        return;
+      }
+      const priorRows = Array.isArray(job.context?.stageOutputs)
+        ? /** @type {unknown[]} */ (job.context.stageOutputs).slice()
+        : [];
+      const mergedRows = mergeStageOutputs(priorRows, patchRow);
+      nextContext = {
+        ...(job.context && typeof job.context === 'object' ? { ...job.context } : {}),
+        stageOutputs: mergedRows,
+      };
+      const verifyReadback = env('WORKFLOW_DESIGN_BREAKDOWN_VERIFY_READBACK', '') === '1';
+      await mergeAndCommit(redis, job.runId, nextContext, patchRow, { verify: verifyReadback });
+    } else {
+      nextContext = appendStageOutput(job.context, patchRow);
+    }
     const next = idx + 1;
       if (next < stages.length) {
       const nextJob = { ...job, stageIndex: next, queueRetryCount: 0, context: nextContext };
@@ -190,14 +230,66 @@ async function processStageJob(redis, queueKey, deadLetterKey, job) {
   }
 }
 
+/**
+ * 是否存在 OR/特性占用指针（与 status.initRun / updateStageProgress 一致）。
+ * 用于空闲门控：queue 瞬时为 0 时仍可能有 stage 在执行。
+ * @param {import('ioredis').Redis} redis
+ */
+async function scanEngineHasActiveRunPointers(redis) {
+  let cur = '0';
+  do {
+    const reply = await redis.scan(cur, 'MATCH', 'workflow:or:*:activeRun', 'COUNT', '128');
+    cur = String(reply[0]);
+    const keys = reply[1];
+    if (Array.isArray(keys) && keys.length) return true;
+  } while (cur !== '0');
+  cur = '0';
+  do {
+    const reply = await redis.scan(cur, 'MATCH', 'workflow:feat:*:activeRun', 'COUNT', '128');
+    cur = String(reply[0]);
+    const keys = reply[1];
+    if (Array.isArray(keys) && keys.length) return true;
+  } while (cur !== '0');
+  return false;
+}
+
 async function scanFeaturesLoop(redis) {
   const featuresKey = 'workflow:features';
-  // 每 60s 扫描（首轮立即执行，与 stream/queue 并行）
+  const queueKey = env('WORKFLOW_STAGE_QUEUE', 'workflow:stage_queue');
+  const wakeListKey = env('WORKFLOW_SCAN_FEATURES_WAKE_KEY', 'workflow:scan_features:wake');
+  // 周期性扫描（默认 120s，与基线 pipeline 对齐；可调 WORKFLOW_FEATURE_SCAN_INTERVAL_MS）
   while (true) {
+    // D0-3：queue 空且无活跃 OR/特性 run 时不再空转扫描；阻塞直到 stream 收到事件后 LPUSH 唤醒
+    for (;;) {
+      const qlen = Number(await redis.llen(queueKey).catch(() => -1));
+      if (qlen !== 0) break;
+      const busy = await scanEngineHasActiveRunPointers(redis);
+      if (busy) break;
+      console.log('[engine] scanFeaturesLoop idle (queue=0, no active OR/feature run); blocking until wake');
+      // 勿用 brpop(..., 0)：与 HTTP/status 共用同一 Redis 连接时会占满连接，idle 时 /api/* 超时（P0-003）
+      const wakeSec = Math.max(1, Number(env('WORKFLOW_SCAN_WAKE_BRPOP_SEC', '30')) || 30);
+      try {
+        const popped = await redis.brpop(wakeListKey, wakeSec);
+        if (!popped) continue; /* 超时返回 null，让 event loop 处理 HTTP */
+      } catch (e) {
+        console.error('[engine] scanFeaturesLoop wake brpop', e.message);
+        await new Promise((r) => setTimeout(r, 5000));
+      }
+    }
+    let enqueuedThisCycle = 0;
+    const MAX_PER_CYCLE = 3;
+    /** @type {number} */
+    const scanSleepMs = resolveFeatureScanIntervalMs();
     try {
+      const frozen = await redis.get(BUDGET_FROZEN_KEY).catch(() => null);
+      if (String(frozen || '').trim() === '1') {
+        console.warn('[engine] scanFeaturesLoop skipped: system:budget:frozen=1');
+        await new Promise((r) => setTimeout(r, scanSleepMs));
+        continue;
+      }
       const raw = await redis.get(featuresKey);
       if (!raw) {
-        await new Promise((r) => setTimeout(r, 60000));
+        await new Promise((r) => setTimeout(r, scanSleepMs));
         continue;
       }
       let list;
@@ -207,11 +299,9 @@ async function scanFeaturesLoop(redis) {
         list = null;
       }
       if (!Array.isArray(list)) {
-        await new Promise((r) => setTimeout(r, 60000));
+        await new Promise((r) => setTimeout(r, scanSleepMs));
         continue;
       }
-      let enqueuedThisCycle = 0;
-      const MAX_PER_CYCLE = 3;
       for (const row of list) {
         if (!row || typeof row !== 'object') continue;
         if (row.archived === true) continue;
@@ -235,7 +325,7 @@ async function scanFeaturesLoop(redis) {
           context: { featureId, source: 'scanFeaturesLoop' },
           escalation: { max_retries: 3, timeout_seconds: 600 },
         };
-        await redis.lpush('workflow:stage_queue', JSON.stringify(job));
+        await redis.lpush(queueKey, JSON.stringify(job));
         await redis.set(`workflow:feature:enqueued:${featureId}`, '1');
         console.log(`[engine] auto-advanced feature ${featureId} into pipeline`);
         enqueuedThisCycle++;
@@ -247,7 +337,20 @@ async function scanFeaturesLoop(redis) {
     } catch (e) {
       console.error('[engine] scanFeaturesLoop error', e.message);
     }
-    await new Promise((r) => setTimeout(r, 60000));
+    try {
+      await recordScanCycleTick(redis, { source: 'scanFeaturesLoop' });
+    } catch (e2) {
+      console.error('[engine] recordScanCycleTick', e2.message);
+    }
+    try {
+      await recordScanCycleUtilizationProxy(redis, {
+        enqueuedThisCycle,
+        maxPerCycle: MAX_PER_CYCLE,
+      });
+    } catch (e3) {
+      console.error('[engine] recordScanCycleUtilizationProxy', e3.message);
+    }
+    await new Promise((r) => setTimeout(r, scanSleepMs));
   }
 }
 
@@ -303,7 +406,9 @@ export async function startEngine({ redis, rules }) {
 
         if (!resp) continue;
 
+        let ingestedEntries = 0;
         for (const [, entries] of resp) {
+          ingestedEntries += entries.length;
           for (const [id, fields] of entries) {
             const msg = fieldsToObject(fields);
             let payload = {};
@@ -323,28 +428,54 @@ export async function startEngine({ redis, rules }) {
               if (!match(evt)) continue;
 
               const runId = randomUUID();
-              await status.initRun(runId, {
+              const bindMeta = await status.initRun(runId, {
                 workflowId: rule.id,
                 name: rule.name || rule.id,
                 currentStage: rule.stages[0].name,
                 stageIndex: 0,
+                triggerText: evt.text,
+                source: evt.source,
+                auto_execute: payload.auto_execute ?? payload.autoExecute,
+                max_iterations: payload.max_iterations,
+                allow_create_child_or: payload.allow_create_child_or ?? payload.allowCreateChildOr,
               });
 
-              await enqueueFirstStage(redis, queueKey, {
+              const fid = String(bindMeta.featureId || '').trim();
+              const oa = String(bindMeta.orAnchor || '').trim();
+              const tr = String(bindMeta.traceId || '').trim();
+              const correlationPrimaryKey = fid ? 'featureId' : oa ? 'orAnchor' : tr ? 'traceId' : 'runId';
+              /** @type {Record<string, unknown>} */
+              const jobContext = {
+                triggerEvent: evt,
                 runId,
-                workflowId: rule.id,
-                workflowName: rule.name || rule.id,
-                stageIndex: 0,
-                stages: rule.stages,
-                context: { triggerEvent: evt },
-                escalation: rule.escalation || {},
-              });
+                correlationPrimaryKey,
+              };
+              if (fid) jobContext.featureId = fid;
+              if (oa) jobContext.orAnchor = oa;
+              if (tr) jobContext.traceId = tr;
 
-              console.log('[engine] started workflow', rule.id, 'run', runId);
+              if (bindMeta.enqueueFirstStage) {
+                await enqueueFirstStage(redis, queueKey, {
+                  runId,
+                  workflowId: rule.id,
+                  workflowName: rule.name || rule.id,
+                  stageIndex: 0,
+                  stages: rule.stages,
+                  context: jobContext,
+                  escalation: rule.escalation || {},
+                });
+                console.log('[engine] started workflow', rule.id, 'run', runId);
+              } else {
+                console.log('[engine] registered workflow (draft, no queue)', rule.id, 'run', runId);
+              }
             }
 
             await redis.xack(streamKey, group, id);
           }
+        }
+        if (ingestedEntries > 0) {
+          const wakeListKey = env('WORKFLOW_SCAN_FEATURES_WAKE_KEY', 'workflow:scan_features:wake');
+          await redis.lpush(wakeListKey, '1').catch(() => {});
         }
       } catch (e) {
         console.error('[engine] stream loop error', e);

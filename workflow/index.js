@@ -16,9 +16,16 @@ const PORT = Number(process.env.WORKFLOW_HTTP_PORT || '19801');
 function makeRedis() {
   const host = process.env.REDIS_HOST || '127.0.0.1';
   const port = Number(process.env.REDIS_PORT || '6379');
+  const db = Number(process.env.REDIS_DB || '0');
   const password = process.env.REDIS_PASSWORD || undefined;
-  console.log('[main] redis', host, port, password ? '(auth)' : '(no auth)');
-  return new Redis({ host, port, password, maxRetriesPerRequest: null });
+  console.log('[main] redis', host, port, 'db', db, password ? '(auth)' : '(no auth)');
+  return new Redis({
+    host,
+    port,
+    db: Number.isFinite(db) ? db : 0,
+    password,
+    maxRetriesPerRequest: null,
+  });
 }
 
 async function main() {

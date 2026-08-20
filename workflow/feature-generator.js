@@ -16,11 +16,65 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { hydrateStageOutputsJson } from './stage-outputs-hydrate.js';
+import { emitWorkflowTraceV1 } from './workflow-trace-log.js';
 
 const FEATURES_KEY = 'workflow:features';
 const FEATURE_COUNTER_KEY = 'workflow:feature_counter';
+/** 与 `feat-12` JSON 特性的数字序号同源：用于回填 counter，避免出现「counter 偏小 → INCR 与既有 id 撞号」的双对象同 id */
+const FEATURE_ID_SERIAL_RE = /^feat-(\d+)$/iu;
 /** 与并发完成 OR 生成时的乐观锁重试次数（避免后一次 SET 覆盖先一次已合并的数组） */
 const FEATURES_MERGE_MAX_RETRIES = 16;
+
+/**
+ * 从 Redis `workflow:features` JSON 数组中解析现有 `feat-{n}` 的最大序号。
+ * @param {unknown[]} list
+ * @returns {number}
+ */
+export function maxFeatSerialInFeatureList(list) {
+  let m = 0;
+  if (!Array.isArray(list)) return m;
+  for (const row of list) {
+    if (!row || typeof row !== 'object') continue;
+    const id = String(/** @type {{ id?: unknown }} */ (row).id ?? '').trim();
+    const mm = FEATURE_ID_SERIAL_RE.exec(id);
+    if (mm) m = Math.max(m, Number(mm[1]));
+  }
+  return m;
+}
+
+/**
+ * 若 `workflow:feature_counter` 落后于 `workflow:features` 中已分配的 feat 序号，
+ * 将 counter **至少提升到**现有最大序号，保证后续 `INCR` 不产生 id  collision。
+ *
+ * （事故例：bulk 回填过 feat-51 后计数器仍为 42，下一轮 OR 衍生从 feat-43 起号撞上 feat-47~51。）
+ *
+ * @param {import('ioredis').default} redis
+ * @param {{ featuresKey?: string, counterKey?: string }} [opts]
+ */
+export async function bumpFeatureCounterIfBehind(redis, opts = {}) {
+  if (!redis) return { ok: false, reason: 'no redis' };
+  const fk = opts.featuresKey ?? FEATURES_KEY;
+  const ck = opts.counterKey ?? FEATURE_COUNTER_KEY;
+  let parsed = [];
+  const fraw = await redis.get(fk);
+  if (fraw != null && fraw !== '') {
+    try {
+      const s = typeof fraw === 'string' ? fraw : fraw.toString('utf8');
+      const p = JSON.parse(s);
+      parsed = Array.isArray(p) ? p : [];
+    } catch {
+      return { ok: false, reason: 'corrupt_existing_features' };
+    }
+  }
+  const floor = maxFeatSerialInFeatureList(parsed);
+  if (!floor) return { ok: true, skipped: true, floor: 0 };
+  const prevRaw = await redis.get(ck);
+  const prev = Number(prevRaw || 0) || 0;
+  if (floor <= prev) return { ok: true, skipped: true, floor, counter: prev };
+  await redis.set(ck, String(floor));
+  return { ok: true, bumped: true, floor, prev };
+}
 
 /**
  * 在 `key` 上原子地「读 JSON 数组 → 追加 newItems → SET 回写」。
@@ -444,6 +498,9 @@ export async function generateFeaturesForOrTriageRun(redis, runSnap, rulesDir) {
   const runId = String(runSnap.runId || '').trim();
   if (!runId) return { ok: false, reason: 'no runId' };
 
+  const traceIdForLog = String(runSnap.traceId || '').trim();
+  const orAnchorForLog = String(runSnap.orAnchor || '').trim();
+
   const key = runStatusKey(runId);
   const already = String(runSnap.derivedFeatureIds || '').trim();
   if (already) {
@@ -454,23 +511,55 @@ export async function generateFeaturesForOrTriageRun(redis, runSnap, rulesDir) {
   }
 
   let ctx = {};
-  try {
-    ctx = JSON.parse(String(runSnap.stageOutputsJson || '{}'));
-    if (!ctx || typeof ctx !== 'object') ctx = {};
-  } catch {
-    ctx = {};
+  emitWorkflowTraceV1({
+    op: 'redis_stage_outputs_hydrate',
+    runId,
+    orAnchor: orAnchorForLog,
+    traceId: traceIdForLog,
+    stage: 'generateFeaturesForOrTriageRun',
+    phase: 'before_parse',
+    ok: true,
+    reasonSummary: 'calling hydrateStageOutputsJson',
+  });
+  const hydrated = hydrateStageOutputsJson(runSnap.stageOutputsJson, {
+    treatMissingAsEmpty: true,
+    treatSyntaxErrorAsEmpty: true,
+  });
+  if (hydrated.ok) {
+    ctx = hydrated.priorSnapshot;
   }
 
   /** @type {unknown[]} */
   const stageOutputs = Array.isArray(ctx.stageOutputs)
     ? /** @type {unknown[]} */ (ctx.stageOutputs)
     : [];
+  emitWorkflowTraceV1({
+    op: 'redis_stage_outputs_hydrate',
+    runId,
+    orAnchor: orAnchorForLog,
+    traceId: traceIdForLog,
+    stage: 'generateFeaturesForOrTriageRun',
+    phase: 'after_parse',
+    ok: hydrated.ok,
+    reasonSummary: hydrated.ok
+      ? `hitField=${hydrated.meta.hitField}; stageOutputsLen=${stageOutputs.length}; parseMs=${hydrated.meta.parseMs}`
+      : `hydrate_failed code=${hydrated.code}`,
+    hitField: hydrated.ok ? hydrated.meta.hitField : undefined,
+    hydrateCode: hydrated.ok ? undefined : hydrated.code,
+    stageOutputsLen: stageOutputs.length,
+    parseMs: hydrated.ok ? hydrated.meta.parseMs : hydrated.meta?.parseMs,
+  });
   /** @type {FeatureUnitSpec[]} */
   let units = collectFeatureUnitsFromStageOutputs(stageOutputs);
 
   if (!units.length) {
     console.warn('[feature-generator] skipped: no decomposition in stageOutputs', runId);
     return { ok: true, skipped: true, reason: 'no_decomposition_in_stage_outputs' };
+  }
+
+  const bumpRet = await bumpFeatureCounterIfBehind(redis);
+  if (!bumpRet.ok && bumpRet.reason) {
+    console.warn('[feature-generator] bumpFeatureCounterIfBehind:', bumpRet.reason);
   }
 
   const orAnchor = String(runSnap.orAnchor || '').trim();
@@ -525,8 +614,10 @@ export async function generateFeaturesForOrTriageRun(redis, runSnap, rulesDir) {
       id: featureId,
       name,
       owner: '',
-      status: '规划中',
+      // OR 衍生条目：需求分解已落库，区别于人工「规划中」占位（P0-003 /api/features 看板）
+      status: '已生成',
       phase: '设计',
+      archived: false,
       sourceRunId: runId,
       orAnchor: orAnchor || '',
       derivedRuleId: ruleId,

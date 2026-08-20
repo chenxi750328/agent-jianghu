@@ -7,6 +7,10 @@ import {
   isOrTriageFeatureSourceWorkflow,
   stripLastJsonFenceBlock,
 } from './feature-generator.js';
+import {
+  isAgentActive,
+  recordAgCalllog,
+} from './idle-model-recycler.js';
 
 /** 完整 POST 地址（与 bridge.js `/spawn` 对齐）；可用 OPENCLAW_API_URL 覆盖。 */
 const DEFAULT_SPAWN_URL = 'http://127.0.0.1:19802/spawn';
@@ -336,9 +340,20 @@ export async function dispatchStage(
     timeoutSeconds = 120,
     /** @type {string|undefined} optional：供超大 context 时用 Redis stageOutputsJson 回溯 */
     runId,
+    /** @type {import('ioredis').Redis|undefined} optional：供 calllog 埋点 + active 过滤使用 */
+    redis,
   },
   fetchImpl = fetch
 ) {
+  // DT-59-04: 过滤 active=false 的 AG（有 redis 时才检查，无 redis 则跳过不阻塞）
+  if (redis && agentId) {
+    const active = await isAgentActive(redis, agentId).catch(() => true);
+    if (!active) {
+      console.warn(`[dispatcher] agentId=${agentId} is inactive (active=false), skipping dispatch — fallback needed`);
+      return { ok: false, error: new Error(`agent ${agentId} is inactive (recycled); no fallback configured`) };
+    }
+  }
+
   const url = (process.env.OPENCLAW_API_URL || DEFAULT_SPAWN_URL).replace(/\/$/, '');
 
   const orAppend =
@@ -354,12 +369,17 @@ export async function dispatchStage(
 
   // taskName must match [a-z][a-z0-9_]* (max 64 chars)
   const safeName = `wf_${workflowId}_${stageName}`.replace(/[^a-z0-9_]/gi,'_').toLowerCase().slice(0,64);
+  const orAnchor =
+    context && typeof context === 'object' && typeof context.orAnchor === 'string'
+      ? String(context.orAnchor).trim()
+      : '';
   const body = {
     agentId,
     task,
     taskName: safeName,
     ...(runId ? { runId: String(runId) } : {}),
     ...(stageName ? { stageName: String(stageName) } : {}),
+    ...(orAnchor ? { orAnchor } : {}),
   };
 
   const ctrl = new AbortController();
@@ -382,7 +402,16 @@ export async function dispatchStage(
     }
 
     if (!res.ok) {
-      throw new Error(`OpenClaw spawn failed HTTP ${res.status}: ${text.slice(0, 800)}`);
+      const code =
+        json && typeof json === 'object' && typeof json.code === 'string' ? json.code : '';
+      const isBudget = code === 'budget_block' || code === 'budget_freeze';
+      const detail =
+        isBudget && json && typeof json === 'object' && typeof json.message === 'string'
+          ? json.message
+          : text.slice(0, 800);
+      throw new Error(
+        isBudget ? `[${code}] ${detail}` : `OpenClaw spawn failed HTTP ${res.status}: ${detail}`
+      );
     }
     if (!json || json.status !== 'accepted') {
       throw new Error(`OpenClaw spawn not accepted: ${text.slice(0, 800)}`);
@@ -399,6 +428,14 @@ export async function dispatchStage(
       json.functionalUnits.length
         ? json.functionalUnits
         : undefined;
+
+    // DT-59-01: 派发成功后写入 calllog
+    if (redis && agentId) {
+      recordAgCalllog(redis, agentId).catch((e) =>
+        console.warn(`[dispatcher] calllog error: ${e.message}`)
+      );
+    }
+
     return {
       ok: true,
       status: res.status,
@@ -424,6 +461,10 @@ export async function dispatchStageWithRetries(payload, opts = {}) {
     const r = await dispatchStage(payload, opts.fetchImpl);
     if (r.ok) return r;
     lastErr = r.error;
+    const msg = String(lastErr?.message || '');
+    if (msg.includes('[budget_block]') || msg.includes('[budget_freeze]')) {
+      return { ok: false, error: lastErr };
+    }
     attempt += 1;
     if (attempt <= maxRetries) {
       const backoff = Math.min(5000, 250 * 2 ** (attempt - 1));

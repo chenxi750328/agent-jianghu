@@ -2,17 +2,62 @@ import { describe, expect, test } from 'vitest';
 
 import {
   DECOMPOSITION_SOURCE_STAGES,
+  bumpFeatureCounterIfBehind,
   collectFeatureUnitsFromStageOutputs,
   extractBulletFeatureNames,
   extractFeatureUnits,
   extractJsonFenceFeatureUnits,
   isOrTriageFeatureSourceWorkflow,
+  maxFeatSerialInFeatureList,
   mergeAppendFeaturesList,
   mergeStageSummaries,
   normalizeJsonFeaturePayload,
   pickPrimaryTitle,
 } from '../feature-generator.js';
 
+describe('maxFeatSerialInFeatureList / bumpFeatureCounterIfBehind', () => {
+  test('解析数组中 feat 序号最大值', () => {
+    expect(maxFeatSerialInFeatureList([])).toBe(0);
+    expect(maxFeatSerialInFeatureList([{ id: 'feat-9' }, { id: 'x' }, { id: 'Feat-101' }])).toBe(101);
+  });
+
+  test('counter 落后时回填至最大序号', async () => {
+    const fk = 'workflow:features';
+    const ck = 'workflow:feature_counter';
+    const redis = {
+      store:/** @type {Record<string,string|null>} */ ({ [fk]: JSON.stringify([{ id: 'feat-51', name: 'x' }]), [ck]: '40' }),
+      get(k) {
+        const v = this.store[k];
+        return Promise.resolve(v == null ? null : v);
+      },
+      set(k, v) {
+        this.store[k] = typeof v === 'string' ? v : String(v);
+        return Promise.resolve('OK');
+      },
+    };
+    const r = await bumpFeatureCounterIfBehind(redis, { featuresKey: fk, counterKey: ck });
+    expect(r.ok).toBe(true);
+    expect(r.bumped).toBe(true);
+    expect(Number(redis.store[ck])).toBe(51);
+  });
+
+  test('counter 已领先时不修改', async () => {
+    const fk = 'workflow:features';
+    const ck = 'workflow:feature_counter';
+    const redis = {
+      store: { [fk]: JSON.stringify([{ id: 'feat-10' }]), [ck]: '99' },
+      get(k) {
+        const v = this.store[k];
+        return Promise.resolve(v == null ? null : v);
+      },
+      set() {
+        throw new Error('should not set');
+      },
+    };
+    const r = await bumpFeatureCounterIfBehind(redis, { featuresKey: fk, counterKey: ck });
+    expect(r.skipped).toBe(true);
+  });
+});
 describe('isOrTriageFeatureSourceWorkflow', () => {
   test('认 or_triage 与 or_derived_ 前缀', () => {
     expect(isOrTriageFeatureSourceWorkflow('or_triage')).toBe(true);

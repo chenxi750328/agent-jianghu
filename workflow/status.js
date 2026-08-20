@@ -10,6 +10,8 @@
  *   - 每条通过看板提交的「业务需求」即一次 OR。
  *   - OR 与客户可选的「OR 锚点」(orAnchor) 绑定：同一锚点在存在运行中的工作流时会拒绝重复入队，
  *     语义上视作「同一个 OR」尚未结束。
+ *   - feat-91：请求体可带 `sourceDedupKey`（或 `channelDedupKey`）；在未显式传 `orAnchor` 时映射为合成锚点
+ *     `SRC-{sha256 前缀}`，与多渠道 `externalKey` 生成的键对齐，避免重复投递产生多条活跃 OR。
  *
  * 特性（Feature）
  *   - 产品视角的一行条目，存放在 Redis `workflow:features`。
@@ -28,7 +30,8 @@
  *   - `POST /api/events`：Redis MULTI 内 `XADD` 到 Stream，并在 **同一事务** 内向 `workflow:event_bind_fifo` 做若干次 LPUSH
  *    （次数 = max(1, 匹配到的规则数)；无匹配时走内联 FALLBACK_RULE，等价于 1 次绑定）。
  *   - engine `streamLoop` 消费事件：匹配规则 → `status.initRun` → …；matchCount===0 时由本服务在 ingestion 侧直接 `initRun`+
- *    首阶段入队，`streamLoop` 仅 ACK Stream。`initRun` 对每个新 run RPOP FIFO 读出绑定，写入 featureId/orAnchor。
+ *    首阶段入队，`streamLoop` 仅 ACK Stream。`initRun` 对每个新 run RPOP FIFO 读出绑定，写入 featureId/orAnchor/traceId。
+ *   - **Vitest 合成载荷（feat-55）**：`source=vitest` 且无法从正文推断 `featureId` 时，须至少提供 `orAnchor` 或 `traceId`；否则 400，错误文案含 `vitest-correlation-v1`。
  */
 
 import http from 'node:http';
@@ -36,7 +39,13 @@ import { URL, fileURLToPath } from 'node:url';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
-import { generateFeaturesForOrTriageRun, isOrTriageFeatureSourceWorkflow } from './feature-generator.js';
+import {
+  generateFeaturesForOrTriageRun,
+  isOrTriageFeatureSourceWorkflow,
+  bumpFeatureCounterIfBehind,
+} from './feature-generator.js';
+import { attachRevisionToSnapshot, nextRevisionFromSnapshotString } from './stage-outputs-hydrate.js';
+import { emitWorkflowTraceV1 } from './workflow-trace-log.js';
 import {
   ISSUE_BY_GIT_URL_HASH_KEY,
   upsertGithubIssueIntoRedis,
@@ -45,6 +54,64 @@ import {
   scheduleGithubIssuesPoll,
   reconcileIssueOrIndexSets,
 } from './issue-service.js';
+import { getBaselinePipelineHealth } from './baseline-data-pipeline.js';
+import {
+  dispatchControlledExperimentPair,
+  getLastExperimentDispatch,
+} from './control-experiment-dispatcher.js';
+import {
+  buildUtilizationDailyCsv,
+  getUtilizationDashboardSummary,
+  recordUtilizationSample,
+} from './utilization-saturation-dashboard.js';
+import {
+  agProfileDimensionCompletion,
+  AG_PROFILE_FEATURE_ID,
+  diffAgProfileRevisions,
+  getAgProfile,
+  getAgProfileHistory,
+  putAgProfile,
+  sanitizeAgentProfileId,
+} from './ag-profile.js';
+import {
+  confirmRecycle,
+  getIdleCandidates,
+  getRecycledAgents,
+  getRecycleConfig,
+  patchRecycleConfig,
+} from './idle-model-recycler.js';
+import { appendAuditTrail, readAuditTrail } from './audit-trail.js';
+import {
+  buildChannelSourceDedupKey,
+  extractUrlVerificationChallenge,
+  listRecentChannelIngests,
+  normalizeChannelPayload,
+  persistChannelIngest,
+} from './channel-adapter.js';
+import {
+  applyTimerMergeWindow,
+  buildTimerMergeSourceKey,
+  clampMergeWindowMs,
+} from './timer-merge-window.js';
+import {
+  buildImCanonicalFeishu,
+  buildImCanonicalSlackEvent,
+  buildImCanonicalSlackSlash,
+  buildImOrTextFromFeishu,
+  buildImOrTextFromSlackEvent,
+  buildImOrTextFromSlackSlash,
+  forwardToWorkflowViaHttp,
+  parseSlackSlashCommand,
+  verifyFeishuWebhook,
+  verifySlackWebhook,
+} from './im-trigger.js';
+import {
+  BUDGET_REDLINES_KEY,
+  getTokenUsageDetailSince,
+  getTokenUsageSummaryMultiDay,
+  isBudgetFrozen,
+  parseBudgetRedlines,
+} from './token-audit.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -52,11 +119,12 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const FALLBACK_RULE = {
   id: 'or_triage',
   name: 'OR需求澄清',
+  // agentId 须与 openclaw agents.list 注册 id 一致（旧 claude-agent/cursor-agent 已不在 list）
   stages: [
-    { name: '需求评审', agent: 'claude-agent', action: 'review_or' },
-    { name: '需求分析', agent: 'cursor-agent', action: 'clarify_or' },
+    { name: '需求评审', agent: 'chenfangjin', action: 'review_or' },
+    { name: '需求分析', agent: 'chenzhengfei', action: 'clarify_or' },
     { name: '设计拆解', agent: 'chenzhengchang', action: 'design_breakdown' },
-    { name: '方案评审', agent: 'claude-agent', action: 'review_design' },
+    { name: '方案评审', agent: 'chenzhenggu', action: 'review_design' },
   ],
   escalation: { max_retries: 3, timeout_seconds: 300, alert_to: 'feishu' },
 };
@@ -67,12 +135,14 @@ const defaultFeatures = [];
 /** Redis INCR，用于 POST /api/features 生成 feat-{序号} id */
 const FEATURE_COUNTER_KEY = 'workflow:feature_counter';
 const FEATURE_PHASES = ['设计','实现','测试','评审','发布'];
-const FEATURE_STATUSES = ['规划中','开发中','测试中','已交付'];
+const FEATURE_STATUSES = ['规划中', '已生成', '开发中', '测试中', '已交付'];
 
 const RUN_INDEX_KEY = 'workflow:runs';
+/** Vitest 缺省 featureId 时的入站关联键校验（与 OR 规则 `linkedFeatureId: feat-55` 对齐） */
+export const VITEST_CORRELATION_RULE_ID = 'vitest-correlation-v1';
 /** 与 engine 消费顺序一致：MULTI 内 XADD 之后 LPUSH，initRun 内 RPOP（FIFO） */
 const EVENT_BIND_FIFO = 'workflow:event_bind_fifo';
-/** fallback 路径未填写 orAnchor 时分配 OR-{序号}（Redis INCR） */
+/** fallback 路径未填写 orAnchor 且未传 sourceDedupKey 时分配 OR-{序号}（Redis INCR）；否则 feat-91 用 SRC-{hash} 作合成锚点 */
 const OR_COUNTER_KEY = 'workflow:or_counter';
 
 /** Pilot Issue（feat-3/4）；键名见 docs/system-design-issues.md §3 */
@@ -417,6 +487,81 @@ async function redisDeleteIssue(redis, issueIdRaw) {
   await reconcileIssueOrIndexSets(redis, issueId, linked, []);
 }
 
+/** feat-87：从请求头取操作者标识（看板 / 脚本可传 `x-actor-id`） */
+function actorFromReq(req) {
+  return (
+    String(req.headers['x-actor-id'] || req.headers['x-operator'] || '').trim().slice(0, 80) || 'anonymous'
+  );
+}
+
+/**
+ * feat-87：PUT `/api/features` 全量替换时，对变更行写 CREATE/UPDATE/DELETE 审计事件。
+ * @param {import('ioredis').default} redis
+ * @param {import('http').IncomingMessage} req
+ * @param {unknown[]} nextArr
+ */
+async function diffAndAuditFeatureCatalogReplace(redis, req, nextArr) {
+  const actor = actorFromReq(req);
+  let prevArr = [];
+  try {
+    const fraw = await redis.get(FEATURES_KEY);
+    if (fraw) {
+      const parsed = JSON.parse(fraw);
+      prevArr = Array.isArray(parsed) ? parsed : [];
+    }
+  } catch {
+    prevArr = [];
+  }
+  /** @type {Map<string, Record<string, unknown>>} */
+  const prevMap = new Map();
+  for (const x of prevArr) {
+    if (x && typeof x === 'object' && String(/** @type {any} */ (x).id || '').trim()) {
+      prevMap.set(String(/** @type {any} */ (x).id), /** @type {Record<string, unknown>} */ (x));
+    }
+  }
+  /** @type {Map<string, Record<string, unknown>>} */
+  const nextMap = new Map();
+  for (const x of nextArr) {
+    if (x && typeof x === 'object' && String(/** @type {any} */ (x).id || '').trim()) {
+      nextMap.set(String(/** @type {any} */ (x).id), /** @type {Record<string, unknown>} */ (x));
+    }
+  }
+  const allIds = new Set([...prevMap.keys(), ...nextMap.keys()]);
+  for (const id of allIds) {
+    const o = prevMap.get(id);
+    const n = nextMap.get(id);
+    try {
+      if (n && !o) {
+        await appendAuditTrail(redis, {
+          entityType: 'feature',
+          entityId: id,
+          action: 'CREATE',
+          actor,
+          meta: { source: 'PUT /api/features', note: 'catalog row added' },
+        });
+      } else if (o && !n) {
+        await appendAuditTrail(redis, {
+          entityType: 'feature',
+          entityId: id,
+          action: 'DELETE',
+          actor,
+          meta: { source: 'PUT /api/features', note: 'catalog row removed' },
+        });
+      } else if (o && n && JSON.stringify(o) !== JSON.stringify(n)) {
+        await appendAuditTrail(redis, {
+          entityType: 'feature',
+          entityId: id,
+          action: 'UPDATE',
+          actor,
+          meta: { source: 'PUT /api/features' },
+        });
+      }
+    } catch (e) {
+      console.error('[audit-trail] feature catalog diff', id, e.message || e);
+    }
+  }
+}
+
 function envStr(name, fallback) {
   const v = process.env[name];
   return v === undefined || v === '' ? fallback : v;
@@ -558,10 +703,26 @@ async function verifyActivePointer(busyKey) {
   if (!rid) return null;
   const snap = await redisRef.hgetall(runKey(String(rid)));
   const st = String(snap.state || '').trim().toLowerCase();
-  // accepted：fallback 创建的待 engine 接单状态，与 running 同属「占用锚点」
-  if (st === 'running' || st === 'accepted') return String(rid);
+  // accepted/running：引擎在途；draft：OR 锚点/sourceDedupKey 仍占坑（feat-91 防重复起单）
+  if (st === 'running' || st === 'accepted' || st === 'draft') return String(rid);
   await redisRef.del(busyKey);
   return null;
+}
+
+/** @param {unknown} v */
+function metaBool(v, dflt = false) {
+  if (v === true || v === 1) return true;
+  if (v === false || v === 0) return false;
+  const s = String(v ?? '').trim().toLowerCase();
+  if (!s) return dflt;
+  return s === '1' || s === 'true' || s === 'yes';
+}
+
+/** @param {unknown} v */
+function metaPositiveInt(v, dflt) {
+  const n = Number(v);
+  if (Number.isFinite(n) && n >= 1) return Math.floor(n);
+  return dflt;
 }
 
 function stageOutline(rule) {
@@ -599,14 +760,56 @@ function broadcast(obj) {
 export async function persistRunStageContext(redis, runId, contextObj) {
   if (!redis) return;
   const key = runKey(runId);
-  await redis.hset(key, 'stageOutputsJson', JSON.stringify(contextObj && typeof contextObj === 'object' ? contextObj : {}));
+  const rid = String(runId || '').trim();
+  const [prevRaw, orAnchorRaw, traceIdRaw] = await Promise.all([
+    redis.hget(key, 'stageOutputsJson'),
+    redis.hget(key, 'orAnchor'),
+    redis.hget(key, 'traceId'),
+  ]);
+  const orAnchor = String(orAnchorRaw || '').trim();
+  const traceId = String(traceIdRaw || '').trim();
+  const revision = nextRevisionFromSnapshotString(prevRaw);
+  const body = attachRevisionToSnapshot(
+    contextObj && typeof contextObj === 'object' ? contextObj : {},
+    revision,
+  );
+  try {
+    await redis.hset(key, 'stageOutputsJson', JSON.stringify(body));
+    emitWorkflowTraceV1({
+      op: 'redis_stage_outputs_commit',
+      runId: rid,
+      orAnchor,
+      traceId,
+      stage: 'persistRunStageContext',
+      ok: true,
+      reasonSummary: `revision=${revision}; bytes=${Buffer.byteLength(JSON.stringify(body), 'utf8')}`,
+      revision,
+    });
+  } catch (e) {
+    emitWorkflowTraceV1({
+      op: 'redis_stage_outputs_commit',
+      runId: rid,
+      orAnchor,
+      traceId,
+      stage: 'persistRunStageContext',
+      ok: false,
+      reasonSummary: String(e?.message || e || 'redis_hset_failed'),
+      revision,
+    });
+    throw e;
+  }
 }
 
+/**
+ * @param {string} runId
+ * @param {Record<string, unknown>} meta
+ * @returns {{ featureId: string, orAnchor: string, traceId: string, enqueueFirstStage: boolean }}
+ */
 export async function initRun(runId, meta) {
   if (!redisRef) throw new Error('Redis not attached');
   const key = runKey(runId);
   const t = String(Date.now());
-  /** @type {{ featureId?: string, orAnchor?: string }} */
+  /** @type {{ featureId?: string, orAnchor?: string, traceId?: string }} */
   let bind = {};
   try {
     const raw = await redisRef.rpop(EVENT_BIND_FIFO);
@@ -616,13 +819,31 @@ export async function initRun(runId, meta) {
     }
   } catch { bind = {}; }
   const featureId = sanitizeSegment(bind.featureId, 80);
-  const orAnchor = sanitizeSegment(bind.orAnchor, 120);
+  let orRaw = String(bind.orAnchor ?? '').trim();
+  if (Object.prototype.hasOwnProperty.call(meta, 'resolvedOrAnchor')) {
+    const m = String(meta.resolvedOrAnchor ?? '').trim();
+    if (m) orRaw = m;
+  }
+  const orAnchor = sanitizeSegment(orRaw, 120);
+  const traceId = sanitizeSegment(bind.traceId, 120);
+
+  const autoExecute = metaBool(meta.auto_execute, false);
+  const maxIterations = metaPositiveInt(meta.max_iterations, 2);
+  const allowCreateChildOr = metaBool(meta.allow_create_child_or, false);
 
   /** 纯展示：用户触发工作流的原始正文（不参与匹配）；上限与事件入站一致 */
   const triggerText = String(meta.triggerText ?? '').slice(0, 8192);
   const source = String(meta.source ?? '').trim().slice(0, 160);
-  const initialStateRaw = String(meta.initialState ?? 'running').trim().toLowerCase();
-  const initialState = initialStateRaw || 'running';
+
+  /** OR（有 orAnchor）：默认 draft；auto_execute 为真时等同旧版直接 accepted 入队 */
+  let initialState;
+  if (Object.prototype.hasOwnProperty.call(meta, 'initialState') && String(meta.initialState ?? '').trim()) {
+    initialState = String(meta.initialState).trim().toLowerCase();
+  } else if (orAnchor) {
+    initialState = autoExecute ? 'accepted' : 'draft';
+  } else {
+    initialState = 'running';
+  }
 
   await redisRef.hset(key, {
     runId,
@@ -636,17 +857,27 @@ export async function initRun(runId, meta) {
     error: '',
     featureId: featureId || '',
     orAnchor: orAnchor || '',
+    traceId: traceId || '',
     triggerText,
     source,
+    auto_execute: autoExecute ? '1' : '0',
+    max_iterations: String(maxIterations),
+    allow_create_child_or: allowCreateChildOr ? '1' : '0',
   });
   await redisRef.zadd(RUN_INDEX_KEY, Date.now(), runId);
 
+  // OR 有 orAnchor（含 sourceDedupKey→SRC-*）时 draft 也占 active 指针，避免重复起单（feat-91）
+  // 纯 feature 无 or 时仍仅非 draft 占坑
+  const occupies = initialState !== 'draft' || Boolean(orAnchor);
   const fk = featureId ? featActiveRedisKey(featureId) : '';
-  if (fk) await redisRef.set(fk, runId);
+  if (fk && initialState !== 'draft') await redisRef.set(fk, runId);
   const ok = orAnchor ? orActiveRedisKey(orAnchor) : '';
-  if (ok) await redisRef.set(ok, runId);
+  if (ok && occupies) await redisRef.set(ok, runId);
 
-  broadcast({ type: 'run_init', runId, meta: { ...meta, featureId, orAnchor } });
+  const enqueueFirstStage = initialState !== 'draft';
+
+  broadcast({ type: 'run_init', runId, meta: { ...meta, featureId, orAnchor, traceId } });
+  return { featureId: featureId || '', orAnchor: orAnchor || '', traceId: traceId || '', enqueueFirstStage };
 }
 
 export async function updateStageProgress(runId, patch) {
@@ -737,12 +968,16 @@ async function listOrRuns() {
     const workflowId = String(data.workflowId || '').trim();
     const st = stateRaw.toLowerCase();
     const techState = st === 'completed' || st === 'failed' || st === 'running' || st === 'accepted'
+      || st === 'draft' || st === 'approved'
       ? st
       : (st || 'running');
     let orState = OR_STATE_MAP[techState];
     if (orState === undefined) orState = techState;
     if (techState === 'completed' && isOrTriageFeatureSourceWorkflow(workflowId)) orState = 'reviewed';
     const derivedFeatureIds = parseStringArrayField(data.derivedFeatureIds);
+    const auto_execute = String(data.auto_execute || '').trim() === '1';
+    const max_iterations = metaPositiveInt(data.max_iterations, 2);
+    const allow_create_child_or = String(data.allow_create_child_or || '').trim() === '1';
     ors.push({
       orAnchor: oa,
       triggerText: data.triggerText || '',
@@ -750,6 +985,8 @@ async function listOrRuns() {
       workflowName: data.name || '',
       workflowId,
       state: techState,
+      /** 与 `state` 一致，便于调用方显式读取 OR 技术状态 */
+      status: techState,
       orState,
       source: String(data.source || '').trim(),
       currentStage: data.currentStage || '',
@@ -757,16 +994,104 @@ async function listOrRuns() {
       derivedFeatureIds,
       startedAt: data.startedAt || '',
       updatedAt: data.updatedAt || '',
+      auto_execute,
+      max_iterations,
+      allow_create_child_or,
     });
   }
   ors.sort((a, b) => Number(b.startedAt || 0) - Number(a.startedAt || 0));
   return ors;
 }
 
+/**
+ * draft OR → `accepted` 并入队首阶段（供 PATCH /api/ors/:runId）
+ * @param {string} runId
+ * @param {Record<string, unknown>} bodyObj
+ */
+async function approveDraftOrRunEnqueue(runId, bodyObj) {
+  if (!redisRef) throw new Error('Redis not attached');
+  const rid = sanitizeSegment(runId, 120);
+  const key = runKey(rid);
+  const snap = await redisRef.hgetall(key);
+  const r0 = String(snap.runId || rid).trim();
+  if (!snap || !r0) {
+    const err = new Error('not found');
+    /** @type {any} */ (err).httpStatus = 404;
+    throw err;
+  }
+  const oa = String(snap.orAnchor || '').trim();
+  if (!oa) throw new Error('run has no orAnchor');
+  const st = String(snap.state || '').trim().toLowerCase();
+  const want = String(bodyObj.state ?? bodyObj.status ?? '').trim().toLowerCase();
+  if (want !== 'approved') throw new Error('expected body { "state": "approved" }');
+  if (st !== 'draft') throw new Error(`can only approve from draft (current: ${st || 'empty'})`);
+
+  const wfId = String(snap.workflowId || '').trim();
+  const rules = await loadRulesCached();
+  const wfMap = rulesByWorkflowId(rules);
+  // or_triage 始终用内联 FALLBACK（避免 rules 缓存/派生规则误带旧 agentId）
+  let rule = wfId === FALLBACK_RULE.id ? FALLBACK_RULE : wfMap[wfId];
+  if (!rule?.stages?.length && wfId === FALLBACK_RULE.id) rule = FALLBACK_RULE;
+  if (!rule?.stages?.length) throw new Error('workflow rule not found');
+
+  const busyOr = orActiveRedisKey(oa);
+  if (busyOr) {
+    const cur = await redisRef.get(busyOr);
+    if (cur && String(cur) !== rid) throw new Error('OR anchor busy');
+  }
+
+  const fid = String(snap.featureId || '').trim();
+  const tr = String(snap.traceId || '').trim();
+  const correlationPrimaryKey = fid ? 'featureId' : oa ? 'orAnchor' : tr ? 'traceId' : 'runId';
+  const payloadObj = { source: String(snap.source || ''), text: String(snap.triggerText || '') };
+  const triggerEvt = {
+    source: String(snap.source || 'human_chat'),
+    text: String(snap.triggerText || ''),
+    raw: { source: snap.source, text: snap.triggerText, payload: payloadObj },
+  };
+  /** @type {Record<string, unknown>} */
+  const fbCtx = {
+    triggerEvent: triggerEvt,
+    runId: rid,
+    correlationPrimaryKey,
+  };
+  if (fid) fbCtx.featureId = fid;
+  if (oa) fbCtx.orAnchor = oa;
+  if (tr) fbCtx.traceId = tr;
+
+  const t = String(Date.now());
+  await redisRef.hset(key, {
+    state: 'accepted',
+    currentStage: String(rule.stages[0]?.name || snap.currentStage || ''),
+    stageIndex: '0',
+    error: '',
+    updatedAt: t,
+  });
+
+  const fk = fid ? featActiveRedisKey(fid) : '';
+  if (fk) await redisRef.set(fk, rid);
+  if (busyOr) await redisRef.set(busyOr, rid);
+
+  await redisRef.lpush(STAGE_QUEUE_KEY, JSON.stringify({
+    runId: rid,
+    workflowId: rule.id,
+    workflowName: rule.name || rule.id,
+    stageIndex: 0,
+    stages: rule.stages,
+    context: fbCtx,
+    escalation: rule.escalation || {},
+  }));
+
+  const snap2 = await redisRef.hgetall(key);
+  broadcast({ type: 'run_update', runId: rid, status: snap2 });
+  return snap2;
+}
+
 function swimlane(state) {
   const s = String(state || '').trim().toLowerCase();
   if (s === 'running' || s === 'accepted') return 'running';
   if (s === 'completed' || s === 'failed') return 'done';
+  if (s === 'draft' || s === 'approved') return 'todo';
   return 'todo';
 }
 
@@ -842,7 +1167,7 @@ function deriveStagesDetail(rule, run) {
       if (i < idx) status = 'done';
       else if (i === idx) status = 'failed';
       else status = 'pending';
-    } else if (state === 'accepted') {
+    } else if (state === 'accepted' || state === 'draft' || state === 'approved') {
       status = 'pending';
     } else {
       if (i < idx) status = 'done';
@@ -1654,7 +1979,7 @@ function renderFeatures() {
     if(e){
       h+='<div class="ft-name">'+esc(f.name)+'</div>';
       h+='<div class="ft-meta">';
-      h+='<select data-fid="'+K(f.id)+'" data-field="status">'+['规划中','开发中','测试中','已交付'].map(function(s){ return '<option value="'+s+'"'+(f.status===s?' selected':'')+'>'+s+'</option>'; }).join('')+'</select>';
+      h+='<select data-fid="'+K(f.id)+'" data-field="status">'+['规划中','已生成','开发中','测试中','已交付'].map(function(s){ return '<option value="'+s+'"'+(f.status===s?' selected':'')+'>'+s+'</option>'; }).join('')+'</select>';
       h+='<select data-fid="'+K(f.id)+'" data-field="phase">'+['设计','实现','测试','评审','发布'].map(function(s){ return '<option value="'+s+'"'+(f.phase===s?' selected':'')+'>'+s+'</option>'; }).join('')+'</select>';
       h+='<input data-fid="'+K(f.id)+'" data-field="owner" value="'+esc(f.owner||'')+'" size="8"/>';
       h+='</div>';
@@ -2160,18 +2485,31 @@ export function buildCapabilitiesPayload(opts = {}) {
 
   addEp('/', ['WS'], '实时推送 · BOARD_HTML 中 `WebSocket(ws|wss)//host/`');
   addEp('/api/workflow/status', ['GET'], 'HTML 含 %BOOT%；`?format=json` 返回 buildBoard JSON');
-  addEp('/api/events', ['POST'], '写入 Stream + FIFO 绑定；无规则匹配时用内联 FALLBACK_RULE 直接起 OR run');
+  addEp('/api/events', ['POST'], '写入 Stream + FIFO 绑定；无规则匹配时 FALLBACK 起单。可传 sourceDedupKey/channelDedupKey（未传 orAnchor 时映射为 SRC-* 合成锚点，活跃期内去重）');
   addEp('/api/ors', ['GET'], '飞书/OpenClaw 侧陈小二：**先于此拉 OR**，勿仅从 Redis Stream 推断');
-  addEp('/api/ors/:runId', ['DELETE'], '删除 workflow:run:*:status + 索引，并清理 feature/OR busy 指针');
+    addEp('/api/ors/:runId', ['PATCH', 'DELETE'], 'PATCH draft→approved 并入队；DELETE 删除 run + 索引 + busy 指针');
   addEp('/api/issues', ['GET', 'POST'], 'Pilot 问题单：列表 GET · 创建 POST；支持 Idempotency-Key 幂等');
+  addEp('/api/entities/:entityType/:entityId', ['GET'], 'feat-87：单实体快照 + CRUD 审计时间线（响应前追加一条 READ；`entityType`=issue|feature）');
   addEp('/api/issues/by-or', ['GET'], 'feat-6：`?anchor=` OR 锚点反查关联的 issueId 列表（Redis SET）');
   addEp('/api/issues/:issueId', ['PATCH', 'DELETE'], 'feat-6：PATCH 更新 / DELETE 删除问题单并回收 OR↔issue 双向索引');
   addEp('/api/webhooks/github', ['POST'], 'feat-5：GitHub `issues` webhook → Redis，`X-Hub-Signature-256` 可选（GITHUB_WEBHOOK_SECRET）');
+  addEp('/api/webhooks/channel/:channel', ['POST'], 'feat-88/90：`channel`=feishu|slack|timer；timer 同源 5 分钟窗口合并 `mergeRunId`（可 `mergeWindowMs`/`mergeKey`）+ 入库');
+  addEp('/api/channel-adapters/ingests', ['GET'], 'feat-88：最近入库的多渠道触发记录 `?limit=`');
+  addEp('/webhook/feishu', ['POST'], 'feat-89：飞书 IM 事件入口（签名校验 + 入库 + 回环 POST /api/events）');
+  addEp('/webhook/slack', ['POST'], 'feat-89：Slack IM（Events JSON 或 Slash Command，签名校验 + 入库 + 回环 /api/events）');
   addEp('/api/sync/capabilities', ['GET'], '`/sync` 能力增补：返回 chapterMarkdown JSON，飞书/OpenClaw 侧应并入同步 payload');
   addEp('/api/docs/:name.md', ['GET'], 'basename only，例如 /api/docs/AGENTS.md');
   addEp('/api/rules/reload', ['POST'], '清规则磁盘缓存后立即广播 capabilities_sync · 等价 `POST /api/workflow/reload`');
   addEp('/api/workflow/reload', ['POST'], '同上 `/api/rules/reload`');
   addEp('/api/workflow/restart', ['POST'], '不代替 systemd：仅广播 capabilities_sync，供运维或 /sync 在「重启后」对齐能力');
+  addEp('/api/baseline-pipeline/health', ['GET'], 'feat-52：基线采集管道健康度（`pm.data_gap_rate` 估算、末次 tick 延迟 SLO）');
+  addEp('/api/utilization-dashboard/summary', ['GET'], 'feat-57：按日×小时×模型的利用率汇总（热力图数据源 JSON）');
+  addEp('/api/utilization-dashboard/export.csv', ['GET'], 'feat-57：按 UTC 日导出 CSV（`?date=YYYY-MM-DD`）');
+  addEp('/api/utilization-dashboard/ingest', ['POST'], 'feat-57：写入 GPU/CPU/时间片占用样本（JSON body）');
+  addEp('/api/experiment-control/dispatch', ['POST'], 'feat-56：对照实验单次派发（双实例 + 共享 taskIdPrefix）');
+  addEp('/api/experiment-control/last', ['GET'], 'feat-56：最近一次对照实验派发记录（Redis）');
+  addEp('/api/token/usage', ['GET'], 'spawn token 审计按日×AG 汇总 `?days=`；含 redlines 解析与 frozen 标志');
+  addEp('/api/token/usage/detail', ['GET'], 'spawn 逐条明细 `?hours=`（LPUSH 队列，跨日合并）');
 
   /** @type {Array<{ path: string, methods: string[], note?: string }>} */
   const endpoints = [...byPath.entries()]
@@ -2248,6 +2586,300 @@ export function createStatusHttpServer(port = 19801) {
       if (req.method === 'GET' && url.pathname === '/api/health') {
         res.writeHead(200, jsonH());
         res.end(JSON.stringify({ ok: true, service: 'workflow-engine' }));
+        return;
+      }
+
+      // GET /api/token/usage — spawn 用量按 AG 汇总（多日）
+      if (req.method === 'GET' && url.pathname === '/api/token/usage') {
+        if (!redisRef) {
+          res.writeHead(503, jsonH());
+          res.end(JSON.stringify({ ok: false, error: 'redis not attached' }));
+          return;
+        }
+        let days = Number.parseInt(String(url.searchParams.get('days') ?? '1'), 10);
+        if (!Number.isFinite(days) || days < 1) days = 1;
+        try {
+          const rawRed = await redisRef.get(BUDGET_REDLINES_KEY).catch(() => null);
+          const redlines = parseBudgetRedlines(rawRed);
+          const frozen = await isBudgetFrozen(redisRef);
+          const summary = await getTokenUsageSummaryMultiDay(redisRef, days);
+          /** 便于验收与 jq：`days=1` 时与 `summary[0].agents` 等价的一维列表 */
+          const list = days === 1 && summary[0] ? summary[0].agents : null;
+          res.writeHead(200, jsonH());
+          res.end(
+            JSON.stringify({
+              ok: true,
+              days,
+              frozen,
+              redlines,
+              summary,
+              ...(list ? { list } : {}),
+            })
+          );
+        } catch (e) {
+          res.writeHead(500, jsonH());
+          res.end(JSON.stringify({ ok: false, error: String(e.message || e) }));
+        }
+        return;
+      }
+
+      // GET /api/token/usage/detail — 逐条 spawn 明细
+      if (req.method === 'GET' && url.pathname === '/api/token/usage/detail') {
+        if (!redisRef) {
+          res.writeHead(503, jsonH());
+          res.end(JSON.stringify({ ok: false, error: 'redis not attached' }));
+          return;
+        }
+        let hours = Number.parseInt(String(url.searchParams.get('hours') ?? '24'), 10);
+        if (!Number.isFinite(hours) || hours < 1) hours = 24;
+        try {
+          const entries = await getTokenUsageDetailSince(redisRef, hours);
+          res.writeHead(200, jsonH());
+          res.end(JSON.stringify({ ok: true, hours, entries }));
+        } catch (e) {
+          res.writeHead(500, jsonH());
+          res.end(JSON.stringify({ ok: false, error: String(e.message || e) }));
+        }
+        return;
+      }
+
+      // GET /api/entities/:entityType/:entityId — feat-87：单实体快照 + CRUD 审计时间线（本请求记一条 READ）
+      if (req.method === 'GET') {
+        const mEnt = /^\/api\/entities\/([^/]+)\/([^/]+)$/u.exec(url.pathname);
+        if (mEnt) {
+          if (!redisRef) {
+            res.writeHead(503, jsonH());
+            res.end(JSON.stringify({ error: 'redis not attached' }));
+            return;
+          }
+          const entityType = decodeURIComponent(mEnt[1] || '').trim().toLowerCase();
+          const entityId = decodeURIComponent(mEnt[2] || '').trim();
+          if (!['issue', 'feature'].includes(entityType)) {
+            res.writeHead(400, jsonH());
+            res.end(JSON.stringify({ error: 'unsupported entityType (issue|feature)' }));
+            return;
+          }
+          const actor = actorFromReq(req);
+          try {
+            /** @type {unknown} */
+            let snapshot = null;
+            if (entityType === 'issue') {
+              const sid = sanitizeSegment(entityId, 120);
+              const ik = issueRedisKey(sid);
+              if (!ik) {
+                res.writeHead(400, jsonH());
+                res.end(JSON.stringify({ error: 'invalid entity id' }));
+                return;
+              }
+              const h = await redisRef.hgetall(ik);
+              if (!h?.issueId) {
+                res.writeHead(404, jsonH());
+                res.end(JSON.stringify({ error: 'not found' }));
+                return;
+              }
+              snapshot = issueFromHash(h);
+            } else {
+              const fraw = await redisRef.get(FEATURES_KEY);
+              /** @type {any[]} */
+              let list = [];
+              try {
+                const parsed = fraw ? JSON.parse(fraw) : [];
+                list = Array.isArray(parsed) ? parsed : [];
+              } catch {
+                list = [];
+              }
+              const row = list.find((f) => f && typeof f === 'object' && String(f.id || '') === entityId);
+              if (!row) {
+                res.writeHead(404, jsonH());
+                res.end(JSON.stringify({ error: 'not found' }));
+                return;
+              }
+              snapshot = row;
+            }
+            try {
+              await appendAuditTrail(redisRef, {
+                entityType,
+                entityId,
+                action: 'READ',
+                actor,
+                meta: { via: 'GET /api/entities' },
+              });
+            } catch (e) {
+              console.error('[audit-trail] READ append', e.message || e);
+            }
+            const events = await readAuditTrail(redisRef, entityType, entityId, { limit: 120 });
+            res.writeHead(200, jsonH());
+            res.end(JSON.stringify({ ok: true, entityType, entityId, snapshot, events }));
+          } catch (e) {
+            res.writeHead(500, jsonH());
+            res.end(JSON.stringify({ error: String(e.message || e) }));
+          }
+          return;
+        }
+      }
+
+      // GET /api/baseline-pipeline/health — feat-52 基线采集管道（Redis tick + 缺口率）
+      if (req.method === 'GET' && url.pathname === '/api/baseline-pipeline/health') {
+        if (!redisRef) {
+          res.writeHead(503, jsonH());
+          res.end(JSON.stringify({ ok: false, error: 'redis not attached' }));
+          return;
+        }
+        try {
+          const health = await getBaselinePipelineHealth(redisRef);
+          res.writeHead(200, jsonH());
+          res.end(JSON.stringify({ ok: true, ...health }));
+        } catch (e) {
+          res.writeHead(500, jsonH());
+          res.end(JSON.stringify({ ok: false, error: String(e.message || e) }));
+        }
+        return;
+      }
+
+      // POST /api/experiment-control/dispatch — feat-56 对照实验双实例派发
+      if (req.method === 'POST' && url.pathname === '/api/experiment-control/dispatch') {
+        if (!redisRef) {
+          res.writeHead(503, jsonH());
+          res.end(JSON.stringify({ ok: false, error: 'redis not attached' }));
+          return;
+        }
+        let body = '';
+        try {
+          body = await readBody(req);
+        } catch {
+          res.writeHead(413, jsonH());
+          res.end(JSON.stringify({ ok: false, error: 'payload too large' }));
+          return;
+        }
+        /** @type {Record<string, unknown>} */
+        let obj = {};
+        if (body && body.trim()) {
+          try {
+            obj = JSON.parse(body);
+          } catch {
+            res.writeHead(400, jsonH());
+            res.end(JSON.stringify({ ok: false, error: 'invalid JSON body' }));
+            return;
+          }
+        }
+        const label = typeof obj.label === 'string' ? obj.label : '';
+        try {
+          const payload = await dispatchControlledExperimentPair(redisRef, { label });
+          res.writeHead(200, jsonH());
+          res.end(JSON.stringify({ ok: true, dispatch: payload }));
+        } catch (e) {
+          res.writeHead(500, jsonH());
+          res.end(JSON.stringify({ ok: false, error: String(e.message || e) }));
+        }
+        return;
+      }
+
+      // GET /api/experiment-control/last — feat-56 最近一次派发
+      if (req.method === 'GET' && url.pathname === '/api/experiment-control/last') {
+        if (!redisRef) {
+          res.writeHead(503, jsonH());
+          res.end(JSON.stringify({ ok: false, error: 'redis not attached' }));
+          return;
+        }
+        try {
+          const last = await getLastExperimentDispatch(redisRef);
+          res.writeHead(200, jsonH());
+          res.end(JSON.stringify({ ok: true, last }));
+        } catch (e) {
+          res.writeHead(500, jsonH());
+          res.end(JSON.stringify({ ok: false, error: String(e.message || e) }));
+        }
+        return;
+      }
+
+      // GET /api/utilization-dashboard/summary — feat-57 利用率与饱和度（热力图数据）
+      if (req.method === 'GET' && url.pathname === '/api/utilization-dashboard/summary') {
+        if (!redisRef) {
+          res.writeHead(503, jsonH());
+          res.end(JSON.stringify({ ok: false, error: 'redis not attached' }));
+          return;
+        }
+        const date = url.searchParams.get('date') || '';
+        try {
+          const summary = await getUtilizationDashboardSummary(redisRef, date);
+          res.writeHead(200, jsonH());
+          res.end(JSON.stringify({ ok: true, ...summary }));
+        } catch (e) {
+          res.writeHead(500, jsonH());
+          res.end(JSON.stringify({ ok: false, error: String(e.message || e) }));
+        }
+        return;
+      }
+
+      // GET /api/utilization-dashboard/export.csv — feat-57 按日 CSV
+      if (req.method === 'GET' && url.pathname === '/api/utilization-dashboard/export.csv') {
+        if (!redisRef) {
+          res.writeHead(503, jsonH());
+          res.end('redis not attached\n');
+          return;
+        }
+        const date = url.searchParams.get('date') || '';
+        try {
+          const csv = await buildUtilizationDailyCsv(redisRef, date);
+          res.writeHead(200, {
+            'Content-Type': 'text/csv; charset=utf-8',
+            'Cache-Control': 'no-store',
+          });
+          res.end(csv);
+        } catch (e) {
+          res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end(String(e.message || e));
+        }
+        return;
+      }
+
+      // POST /api/utilization-dashboard/ingest — feat-57 外部样本摄入
+      if (req.method === 'POST' && url.pathname === '/api/utilization-dashboard/ingest') {
+        if (!redisRef) {
+          res.writeHead(503, jsonH());
+          res.end(JSON.stringify({ ok: false, error: 'redis not attached' }));
+          return;
+        }
+        let body = '';
+        try {
+          body = await readBody(req);
+        } catch {
+          res.writeHead(413, jsonH());
+          res.end(JSON.stringify({ ok: false, error: 'payload too large' }));
+          return;
+        }
+        /** @type {Record<string, unknown>} */
+        let obj = {};
+        if (body && body.trim()) {
+          try {
+            obj = JSON.parse(body);
+          } catch {
+            res.writeHead(400, jsonH());
+            res.end(JSON.stringify({ ok: false, error: 'invalid JSON body' }));
+            return;
+          }
+        }
+        const modelId = typeof obj.modelId === 'string' ? obj.modelId : '';
+        if (!modelId.trim()) {
+          res.writeHead(400, jsonH());
+          res.end(JSON.stringify({ ok: false, error: 'modelId required' }));
+          return;
+        }
+        try {
+          await recordUtilizationSample(redisRef, {
+            modelId: modelId.trim(),
+            ts: Number.isFinite(Number(obj.ts)) ? Number(obj.ts) : undefined,
+            cpuUtil: obj.cpuUtil,
+            gpuUtil: obj.gpuUtil,
+            timeSliceUtil: obj.timeSliceUtil,
+            source: typeof obj.source === 'string' ? obj.source : 'ingest',
+          });
+          res.writeHead(200, jsonH());
+          res.end(JSON.stringify({ ok: true, featureId: 'feat-57' }));
+        } catch (e) {
+          res.writeHead(500, jsonH());
+          res.end(JSON.stringify({ ok: false, error: String(e.message || e) }));
+        }
         return;
       }
 
@@ -2340,13 +2972,20 @@ export function createStatusHttpServer(port = 19801) {
         let text = '';
         let rawFeatureId = '';
         let rawOrAnchor = '';
+        let rawTraceId = '';
+        let rawSourceDedupKey = '';
         let evtSource = 'human_chat';
+        /** @type {Record<string, unknown>} */
+        let eventBodyObj = {};
         if (String(req.headers['content-type']||'').includes('json')) {
           let o;
           try { o = JSON.parse(body||'{}'); } catch { res.writeHead(400, jsonH()); res.end(JSON.stringify({error:'invalid JSON'})); return; }
+          eventBodyObj = o && typeof o === 'object' && !Array.isArray(o) ? o : {};
           text = o.text || o.message || '';
           rawFeatureId = o.featureId ?? o.feature ?? '';
           rawOrAnchor = o.orAnchor ?? o.or ?? '';
+          rawTraceId = o.traceId ?? o.clientTraceId ?? '';
+          rawSourceDedupKey = String(o.sourceDedupKey ?? o.channelDedupKey ?? '').trim().slice(0, 800);
           if (o.source) evtSource = String(o.source || '').trim() || evtSource;
         } else {
           text = body;
@@ -2374,7 +3013,22 @@ export function createStatusHttpServer(port = 19801) {
           featureIdInferred = Boolean(featureTrim);
         }
 
-        const orTrim = sanitizeSegment(rawOrAnchor, 120);
+        const traceTrim = sanitizeSegment(rawTraceId, 120);
+        const userOrSan = sanitizeSegment(rawOrAnchor, 120);
+        let syntheticOr = '';
+        if (rawSourceDedupKey && !String(rawOrAnchor || '').trim()) {
+          syntheticOr = `SRC-${createHash('sha256').update(rawSourceDedupKey, 'utf8').digest('hex').slice(0, 24)}`;
+        }
+        const orTrim = userOrSan || sanitizeSegment(syntheticOr, 120);
+
+        if (evtSource === 'vitest' && !featureTrim && !orTrim && !traceTrim) {
+          res.writeHead(400, jsonH());
+          res.end(JSON.stringify({
+            error:
+              `缺少关键关联键（${VITEST_CORRELATION_RULE_ID}）：Vitest 合成载荷在无法从正文推断 featureId 时，须显式提供 orAnchor 或 traceId。`,
+          }));
+          return;
+        }
 
         if (featureTrim) {
           const fk = featActiveRedisKey(featureTrim);
@@ -2398,13 +3052,20 @@ export function createStatusHttpServer(port = 19801) {
         const fifoPushes = matchCount === 0 ? 1 : matchCount;
 
         const sk = envStr('WORKFLOW_STREAM_KEY', 'jianghu:workflow:events');
-        const payloadBlob = JSON.stringify({
+        /** @type {Record<string, string>} */
+        const payloadObjFlat = {
           source: evtSource,
           text,
           featureId: featureTrim,
           orAnchor: orTrim,
-        });
-        const bindJson = JSON.stringify({ featureId: featureTrim, orAnchor: orTrim });
+        };
+        if (traceTrim) payloadObjFlat.traceId = traceTrim;
+        if (rawSourceDedupKey) payloadObjFlat.sourceDedupKey = rawSourceDedupKey.slice(0, 800);
+        const payloadBlob = JSON.stringify(payloadObjFlat);
+        /** @type {Record<string, string>} */
+        const bindFlat = { featureId: featureTrim, orAnchor: orTrim };
+        if (traceTrim) bindFlat.traceId = traceTrim;
+        const bindJson = JSON.stringify(bindFlat);
 
         try {
           const multi = redisRef.multi();
@@ -2435,41 +3096,71 @@ export function createStatusHttpServer(port = 19801) {
             assignedOrAnchor = sanitizeSegment(assignedOrAnchor, 120);
 
             const runId = randomUUID();
-            await initRun(runId, {
+            const bindMeta = await initRun(runId, {
               workflowId: FALLBACK_RULE.id,
               name: FALLBACK_RULE.name || FALLBACK_RULE.id,
               currentStage: FALLBACK_RULE.stages[0].name,
               stageIndex: 0,
               triggerText: text,
               source: evtSource,
-              initialState: 'accepted',
+              resolvedOrAnchor: assignedOrAnchor,
+              auto_execute: eventBodyObj.auto_execute ?? eventBodyObj.autoExecute,
+              max_iterations: eventBodyObj.max_iterations,
+              allow_create_child_or: eventBodyObj.allow_create_child_or ?? eventBodyObj.allowCreateChildOr,
             });
-            if (assignedOrAnchor) {
-              await redisRef.hset(runKey(runId), 'orAnchor', assignedOrAnchor);
-              const okBusy = orActiveRedisKey(assignedOrAnchor);
-              if (okBusy) await redisRef.set(okBusy, runId);
-            }
-            await redisRef.hset(runKey(runId), 'state', 'accepted');
-            await redisRef.lpush(STAGE_QUEUE_KEY, JSON.stringify({
+            const fidFb = String(bindMeta.featureId || '').trim();
+            const oaFb = String(assignedOrAnchor || bindMeta.orAnchor || '').trim();
+            const trFb = String(bindMeta.traceId || '').trim();
+            const correlationPrimaryKey = fidFb
+              ? 'featureId'
+              : oaFb
+                ? 'orAnchor'
+                : trFb
+                  ? 'traceId'
+                  : 'runId';
+            /** @type {Record<string, unknown>} */
+            const fbCtx = {
+              triggerEvent: triggerEvt,
               runId,
-              workflowId: FALLBACK_RULE.id,
-              workflowName: FALLBACK_RULE.name || FALLBACK_RULE.id,
-              stageIndex: 0,
-              stages: FALLBACK_RULE.stages,
-              context: { triggerEvent: triggerEvt },
-              escalation: FALLBACK_RULE.escalation || {},
-            }));
+              correlationPrimaryKey,
+            };
+            if (fidFb) fbCtx.featureId = fidFb;
+            if (oaFb) fbCtx.orAnchor = oaFb;
+            if (trFb) fbCtx.traceId = trFb;
+            if (bindMeta.enqueueFirstStage) {
+              await redisRef.lpush(STAGE_QUEUE_KEY, JSON.stringify({
+                runId,
+                workflowId: FALLBACK_RULE.id,
+                workflowName: FALLBACK_RULE.name || FALLBACK_RULE.id,
+                stageIndex: 0,
+                stages: FALLBACK_RULE.stages,
+                context: fbCtx,
+                escalation: FALLBACK_RULE.escalation || {},
+              }));
+            }
           }
 
           res.writeHead(200, jsonH());
-          res.end(JSON.stringify({
+          /** @type {Record<string, unknown>} */
+          const okBody = {
             ok: true,
             id: streamId,
             matchedRules: Math.max(1, matchCount),
             stream: sk,
             featureId: featureTrim || undefined,
             featureIdInferred,
-          }));
+          };
+          if (traceTrim) okBody.traceId = traceTrim;
+          if (evtSource === 'vitest' || featureTrim || orTrim || traceTrim) {
+            okBody.correlationPrimaryKey = featureTrim
+              ? 'featureId'
+              : orTrim
+                ? 'orAnchor'
+                : traceTrim
+                  ? 'traceId'
+                  : 'runId';
+          }
+          res.end(JSON.stringify(okBody));
         } catch (e) {
           res.writeHead(502, jsonH());
           res.end(JSON.stringify({ error: String(e.message || e) }));
@@ -2486,8 +3177,21 @@ export function createStatusHttpServer(port = 19801) {
       if (req.method === 'PUT' && url.pathname === '/api/features') {
         if (!redisRef) { res.writeHead(503, jsonH()); res.end(JSON.stringify({error:'redis not attached'})); return; }
         let body; try { body = await readBody(req); } catch { res.writeHead(413, jsonH()); res.end(JSON.stringify({error:'payload too large'})); return; }
-        try { const arr = JSON.parse(body||'[]'); if (!Array.isArray(arr)) throw new Error('expected array'); await redisRef.set(FEATURES_KEY, JSON.stringify(arr)); res.writeHead(200, jsonH()); res.end(JSON.stringify({ok:true,count:arr.length})); }
-        catch(e) { res.writeHead(400, jsonH()); res.end(JSON.stringify({error:String(e.message||e)})); }
+        try {
+          const arr = JSON.parse(body || '[]');
+          if (!Array.isArray(arr)) throw new Error('expected array');
+          try {
+            await diffAndAuditFeatureCatalogReplace(redisRef, req, arr);
+          } catch (e) {
+            console.error('[audit-trail] PUT /api/features diff', e.message || e);
+          }
+          await redisRef.set(FEATURES_KEY, JSON.stringify(arr));
+          res.writeHead(200, jsonH());
+          res.end(JSON.stringify({ ok: true, count: arr.length }));
+        } catch (e) {
+          res.writeHead(400, jsonH());
+          res.end(JSON.stringify({ error: String(e.message || e) }));
+        }
         return;
       }
 
@@ -2511,6 +3215,7 @@ export function createStatusHttpServer(port = 19801) {
         const status = FEATURE_STATUSES.includes(statusRaw) ? statusRaw : FEATURE_STATUSES[0];
         if (!name) { res.writeHead(400, jsonH()); res.end(JSON.stringify({ error: 'name required' })); return; }
         try {
+          await bumpFeatureCounterIfBehind(redisRef, { featuresKey: FEATURES_KEY, counterKey: FEATURE_COUNTER_KEY });
           const n = await redisRef.incr(FEATURE_COUNTER_KEY);
           const featureId = `feat-${n}`;
           let arr = [];
@@ -2530,6 +3235,17 @@ export function createStatusHttpServer(port = 19801) {
           };
           arr.push(newFeat);
           await redisRef.set(FEATURES_KEY, JSON.stringify(arr));
+          try {
+            await appendAuditTrail(redisRef, {
+              entityType: 'feature',
+              entityId: featureId,
+              action: 'CREATE',
+              actor: actorFromReq(req),
+              meta: { name: newFeat.name, source: 'POST /api/features' },
+            });
+          } catch (e) {
+            console.error('[audit-trail] feature CREATE', e.message || e);
+          }
           res.writeHead(200, jsonH()); res.end(JSON.stringify(newFeat));
         } catch (e) {
           res.writeHead(500, jsonH()); res.end(JSON.stringify({ error: String(e.message || e) }));
@@ -2584,8 +3300,27 @@ export function createStatusHttpServer(port = 19801) {
               res.end(JSON.stringify({ error: 'feature not found' }));
               return;
             }
+            const prevStatus = String(
+              /** @type {Record<string, unknown>} */ (arr[idx]).status || '',
+            );
             arr[idx] = { .../** @type {Record<string, unknown>} */ (arr[idx]), status: nextStatus };
             await redisRef.set(FEATURES_KEY, JSON.stringify(arr));
+            try {
+              await appendAuditTrail(redisRef, {
+                entityType: 'feature',
+                entityId: featureId,
+                action: 'UPDATE',
+                actor: actorFromReq(req),
+                meta: {
+                  field: 'status',
+                  from: prevStatus,
+                  to: nextStatus,
+                  source: 'POST /api/features/:id/status',
+                },
+              });
+            } catch (e) {
+              console.error('[audit-trail] feature status', e.message || e);
+            }
             res.writeHead(200, jsonH());
             res.end(JSON.stringify({ ok: true, id: featureId, status: nextStatus }));
           } catch (e) {
@@ -2686,6 +3421,111 @@ export function createStatusHttpServer(port = 19801) {
         return;
       }
 
+      // GET /api/channel-adapters/ingests — feat-88 最近入库
+      if (req.method === 'GET' && url.pathname === '/api/channel-adapters/ingests') {
+        if (!redisRef) { res.writeHead(503, jsonH()); res.end(JSON.stringify({ error: 'redis not attached' })); return; }
+        const lim = Number(url.searchParams.get('limit') || '50');
+        try {
+          const rows = await listRecentChannelIngests(redisRef, lim);
+          res.writeHead(200, jsonH());
+          res.end(JSON.stringify({ ok: true, total: rows.length, rows }));
+        } catch (e) {
+          res.writeHead(500, jsonH());
+          res.end(JSON.stringify({ error: String(e.message || e) }));
+        }
+        return;
+      }
+
+      // POST /api/webhooks/channel/:channel — feat-88 多渠道样例入库
+      if (req.method === 'POST' && url.pathname.startsWith('/api/webhooks/channel/')) {
+        if (!redisRef) {
+          res.writeHead(503, jsonH()); res.end(JSON.stringify({ error: 'redis not attached' })); return;
+        }
+        const parts = url.pathname.split('/').filter(Boolean);
+        const channel = String(parts[parts.length - 1] || '').toLowerCase();
+        const allowed = new Set(['feishu', 'slack', 'timer']);
+        if (!allowed.has(channel)) {
+          res.writeHead(404, jsonH());
+          res.end(JSON.stringify({ error: 'unknown channel', allowed: [...allowed] }));
+          return;
+        }
+        let rawWebhook;
+        try {
+          rawWebhook = await readBody(req, 1_048_576);
+        } catch {
+          res.writeHead(413, jsonH());
+          res.end(JSON.stringify({ error: 'payload too large' }));
+          return;
+        }
+        /** @type {Record<string, unknown>} */
+        let payloadObj = {};
+        try {
+          payloadObj = JSON.parse(rawWebhook || '{}');
+        } catch {
+          res.writeHead(400, jsonH());
+          res.end(JSON.stringify({ error: 'invalid JSON' }));
+          return;
+        }
+        const chal = extractUrlVerificationChallenge(payloadObj);
+        if (chal != null && (channel === 'feishu' || channel === 'slack')) {
+          res.writeHead(200, jsonH());
+          res.end(JSON.stringify({ challenge: chal }));
+          return;
+        }
+        try {
+          const norm = normalizeChannelPayload(channel, payloadObj);
+          const sourceDedupKey = buildChannelSourceDedupKey(channel, norm.externalKey);
+          /** @type {{ mergeRunId?: string, mergedInWindow?: number, mergeFreshWindow?: boolean }} */
+          let mergeMeta = {};
+          if (channel === 'timer') {
+            const mergeKey = buildTimerMergeSourceKey(payloadObj);
+            const windowMs = clampMergeWindowMs(
+              /** @type {number | undefined} */ (payloadObj.mergeWindowMs),
+            );
+            const merge = await applyTimerMergeWindow(redisRef, mergeKey, { windowMs });
+            mergeMeta = {
+              mergeRunId: merge.mergeRunId,
+              mergedInWindow: merge.mergedInWindow,
+              mergeFreshWindow: merge.freshWindow,
+            };
+          }
+          const row = await persistChannelIngest(redisRef, {
+            channel,
+            externalKey: norm.externalKey,
+            summary: norm.summary,
+            rawSnippet: String(rawWebhook).slice(0, 8000),
+            sourceDedupKey,
+            ...mergeMeta,
+          });
+          res.writeHead(200, jsonH());
+          res.end(
+            JSON.stringify({
+              ok: true,
+              ingest: row,
+              sourceDedupKey,
+              dedupHint:
+                'POST /api/events 时传入同名 sourceDedupKey（且勿同时传 orAnchor）可在 OR 仍活跃时抑制重复起单',
+              ...(channel === 'timer' && mergeMeta.mergeRunId
+                ? {
+                    merge: {
+                      mergeRunId: mergeMeta.mergeRunId,
+                      mergedInWindow: mergeMeta.mergedInWindow,
+                      freshWindow: mergeMeta.mergeFreshWindow,
+                      mergeKey: buildTimerMergeSourceKey(payloadObj),
+                    },
+                  }
+                : {}),
+            }),
+          );
+        } catch (e) {
+          const msg = String(e.message || e);
+          console.error('[status] POST /api/webhooks/channel/', channel, e);
+          res.writeHead(500, jsonH());
+          res.end(JSON.stringify({ error: msg }));
+        }
+        return;
+      }
+
       // GET /api/issues/by-or?anchor= — feat-6：OR 锚点反查 issueId 列表
       if (req.method === 'GET' && url.pathname === '/api/issues/by-or') {
         if (!redisRef) { res.writeHead(503, jsonH()); res.end(JSON.stringify({ error: 'redis not attached' })); return; }
@@ -2752,8 +3592,20 @@ export function createStatusHttpServer(port = 19801) {
         try {
           const idem = String(req.headers['idempotency-key'] || req.headers['x-idempotency-key'] || o.idempotencyKey || '').trim();
           const issue = await redisCreateIssue(redisRef, o, idem);
-          if (!issue.idempotentReplay) broadcast({ type: 'issue_created', issue });
-          else broadcast({ type: 'issue_updated', issue });
+          if (!issue.idempotentReplay) {
+            broadcast({ type: 'issue_created', issue });
+            try {
+              await appendAuditTrail(redisRef, {
+                entityType: 'issue',
+                entityId: issue.issueId,
+                action: 'CREATE',
+                actor: actorFromReq(req),
+                meta: { title: issue.title, source: 'POST /api/issues' },
+              });
+            } catch (e) {
+              console.error('[audit-trail] issue CREATE', e.message || e);
+            }
+          } else broadcast({ type: 'issue_updated', issue });
           res.writeHead(200, jsonH());
           res.end(JSON.stringify(issue));
         } catch (e) {
@@ -2801,6 +3653,17 @@ export function createStatusHttpServer(port = 19801) {
           try {
             const issue = await redisPatchIssue(redisRef, mPatch[1], po);
             broadcast({ type: 'issue_updated', issue });
+            try {
+              await appendAuditTrail(redisRef, {
+                entityType: 'issue',
+                entityId: issue.issueId,
+                action: 'UPDATE',
+                actor: actorFromReq(req),
+                meta: { source: 'PATCH /api/issues' },
+              });
+            } catch (e) {
+              console.error('[audit-trail] issue UPDATE', e.message || e);
+            }
             res.writeHead(200, jsonH());
             res.end(JSON.stringify(issue));
           } catch (e) {
@@ -2825,25 +3688,60 @@ export function createStatusHttpServer(port = 19801) {
           }
           return;
         }
-      }
 
-      // DELETE /api/issues/:issueId | DELETE /api/ors/:runId
-      if (req.method === 'DELETE') {
-        const mDelIss = url.pathname.match(/^\/api\/issues\/([^/]+)$/);
-        if (mDelIss) {
+        const mOrPatch = url.pathname.match(/^\/api\/ors\/([a-fA-F0-9-]+)$/);
+        if (mOrPatch) {
           if (!redisRef) { res.writeHead(503, jsonH()); res.end(JSON.stringify({ error: 'redis not attached' })); return; }
+          let rawOrBody;
           try {
-            await redisDeleteIssue(redisRef, mDelIss[1]);
-            broadcast({ type: 'issue_deleted', issueId: sanitizeSegment(mDelIss[1], 120) });
+            rawOrBody = await readBody(req);
+          } catch {
+            res.writeHead(413, jsonH());
+            res.end(JSON.stringify({ error: 'payload too large' }));
+            return;
+          }
+          /** @type {Record<string, unknown>} */
+          let orPo = {};
+          try {
+            orPo = JSON.parse(rawOrBody || '{}');
+            if (!orPo || typeof orPo !== 'object' || Array.isArray(orPo)) throw new Error('invalid JSON');
+          } catch {
+            res.writeHead(400, jsonH());
+            res.end(JSON.stringify({ error: 'invalid JSON' }));
+            return;
+          }
+          try {
+            const snapOr = await approveDraftOrRunEnqueue(mOrPatch[1], orPo);
             res.writeHead(200, jsonH());
-            res.end(JSON.stringify({ ok: true, issueId: mDelIss[1] }));
+            res.end(JSON.stringify({ ok: true, status: snapOr }));
           } catch (e) {
             const msg = String(e.message || e);
-            if (msg === 'not found') {
+            const httpSt = /** @type {{ httpStatus?: number }} */ (e).httpStatus;
+            if (httpSt === 404 || msg === 'not found') {
               res.writeHead(404, jsonH());
               res.end(JSON.stringify({ error: msg }));
               return;
             }
+            if (
+              msg.includes('expected body')
+              || msg.includes('can only approve')
+              || msg === 'run has no orAnchor'
+            ) {
+              res.writeHead(400, jsonH());
+              res.end(JSON.stringify({ error: msg }));
+              return;
+            }
+            if (msg === 'OR anchor busy') {
+              res.writeHead(409, jsonH());
+              res.end(JSON.stringify({ error: msg }));
+              return;
+            }
+            if (msg === 'workflow rule not found') {
+              res.writeHead(500, jsonH());
+              res.end(JSON.stringify({ error: msg }));
+              return;
+            }
+            console.error('[status] PATCH /api/ors', e);
             res.writeHead(500, jsonH());
             res.end(JSON.stringify({ error: msg }));
           }
@@ -2851,12 +3749,30 @@ export function createStatusHttpServer(port = 19801) {
         }
       }
 
-      // DELETE /api/issues/:issueId — feat-6；再 DELETE /api/ors/:runId
+      // DELETE /api/issues/:issueId — feat-6；DELETE /api/ors/:runId
       if (req.method === 'DELETE') {
         const mIss = url.pathname.match(/^\/api\/issues\/([^/]+)$/);
         if (mIss) {
           if (!redisRef) { res.writeHead(503, jsonH()); res.end(JSON.stringify({ error: 'redis not attached' })); return; }
           try {
+            const sid = sanitizeSegment(String(mIss[1]), 120);
+            const ik = issueRedisKey(sid);
+            if (ik) {
+              const h = await redisRef.hgetall(ik);
+              if (h?.issueId) {
+                try {
+                  await appendAuditTrail(redisRef, {
+                    entityType: 'issue',
+                    entityId: String(h.issueId),
+                    action: 'DELETE',
+                    actor: actorFromReq(req),
+                    meta: { title: String(h.title || '').slice(0, 240), source: 'DELETE /api/issues' },
+                  });
+                } catch (e) {
+                  console.error('[audit-trail] issue DELETE', e.message || e);
+                }
+              }
+            }
             await redisDeleteIssue(redisRef, mIss[1]);
             broadcast({ type: 'issue_deleted', issueId: sanitizeSegment(String(mIss[1]), 120) });
             res.writeHead(200, jsonH());
@@ -2911,6 +3827,55 @@ export function createStatusHttpServer(port = 19801) {
         const payload = await buildBoard(url.searchParams.get('boot') || null);
         if (url.searchParams.get('format') === 'json') { res.writeHead(200, jsonH()); res.end(JSON.stringify(payload)); return; }
         res.writeHead(200, htmlH()); res.end(BOARD_HTML.replace('%BOOT%', JSON.stringify(payload)));
+        return;
+      }
+
+      // ── feat-59: 闲置模型回收 API ────────────────────────────────────────────
+
+      // GET /api/ag/idle-candidates — 获取闲置候选列表
+      if (req.method === 'GET' && url.pathname === '/api/ag/idle-candidates') {
+        if (!redisRef) { res.writeHead(503, jsonH()); res.end(JSON.stringify({ error: 'Redis not attached' })); return; }
+        const candidates = await getIdleCandidates(redisRef);
+        res.writeHead(200, jsonH()); res.end(JSON.stringify({ ok: true, candidates }));
+        return;
+      }
+
+      // POST /api/ag/recycle/confirm — 确认回收指定 AG
+      if (req.method === 'POST' && url.pathname === '/api/ag/recycle/confirm') {
+        if (!redisRef) { res.writeHead(503, jsonH()); res.end(JSON.stringify({ error: 'Redis not attached' })); return; }
+        let body59 = {};
+        try { body59 = JSON.parse(await readBody(req)); } catch { body59 = {}; }
+        const agentId59 = String(body59.agentId || '').trim();
+        if (!agentId59) { res.writeHead(400, jsonH()); res.end(JSON.stringify({ error: 'agentId required' })); return; }
+        const result59 = await confirmRecycle(redisRef, agentId59);
+        broadcast({ type: 'agent_recycled', agentId: agentId59 });
+        res.writeHead(200, jsonH()); res.end(JSON.stringify(result59));
+        return;
+      }
+
+      // GET /api/ag/recycled — 获取已回收列表
+      if (req.method === 'GET' && url.pathname === '/api/ag/recycled') {
+        if (!redisRef) { res.writeHead(503, jsonH()); res.end(JSON.stringify({ error: 'Redis not attached' })); return; }
+        const recycled = await getRecycledAgents(redisRef);
+        res.writeHead(200, jsonH()); res.end(JSON.stringify({ ok: true, recycled }));
+        return;
+      }
+
+      // GET /api/ag/recycle-config — 获取回收配置
+      if (req.method === 'GET' && url.pathname === '/api/ag/recycle-config') {
+        if (!redisRef) { res.writeHead(503, jsonH()); res.end(JSON.stringify({ error: 'Redis not attached' })); return; }
+        const config59 = await getRecycleConfig(redisRef);
+        res.writeHead(200, jsonH()); res.end(JSON.stringify({ ok: true, config: config59 }));
+        return;
+      }
+
+      // PATCH /api/ag/recycle-config — 更新回收配置
+      if (req.method === 'PATCH' && url.pathname === '/api/ag/recycle-config') {
+        if (!redisRef) { res.writeHead(503, jsonH()); res.end(JSON.stringify({ error: 'Redis not attached' })); return; }
+        let patchBody = {};
+        try { patchBody = JSON.parse(await readBody(req)); } catch { patchBody = {}; }
+        const updated59 = await patchRecycleConfig(redisRef, patchBody);
+        res.writeHead(200, jsonH()); res.end(JSON.stringify({ ok: true, config: updated59 }));
         return;
       }
 

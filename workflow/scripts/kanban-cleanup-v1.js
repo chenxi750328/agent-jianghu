@@ -53,6 +53,11 @@ async function main() {
   let arch = 0;
   for (const f of features) {
     if (f.archived) continue;
+    /** OR 流水线衍生条目：曾误被当成「无主规划中」占位卡批量归档 — 必须由人工或门禁显式收口 */
+    if (String(f.sourceRunId || '').trim() || String(f.derivedRuleId || '').trim()) {
+      console.log('  keep feat lineage', f.id, (f.name || '').slice(0, 40));
+      continue;
+    }
     const status = String(f.status || '');
     const phase = String(f.phase || '');
     const owner = String(f.owner || '').trim();
