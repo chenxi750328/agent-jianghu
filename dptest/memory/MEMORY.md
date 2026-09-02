@@ -108,3 +108,17 @@
 - **cursor-sdk provider 扩充（2026-09-02）**：20 模型 = grok 7 + composer 2 + **claude 组 5**（opus-5/opus-5-max/sonnet-5/sonnet-5-max/fable-5）+ **gpt 组 4**（5.6/5.6-sol/5.6-sol-max/5.6-luna）+ **gemini 组 2**（3.7-flash/3.7-flash-medium）+ auto
   - id 用 SDK 网关命名（≠ CLI 的 thinking-high 命名）；已校验全部在 45202 目录
   - 额度：claude/gpt/gemini 本月 Ultra 额度用完（9/8/2026 重置），9/8 前调用报 usage limit
+- **cursor-provider 插件 v2（2026-09-02 增强，~/.dsh/profiles/web/plugins/cursor-provider.js）**
+  - 机制：host 平面注册 subagents provider `cursor`（cursor-agent --print --output-format json --yolo），
+    AG preset 的 subagent_cursor 工具用它——编排器(主会话)派任务给 Cursor CLI 子代理（自带工具），文本结果回编排器
+  - v2 改动：① 加代理 env（HTTPS_PROXY=172.28.16.1:7890，避免区域降级）② **模型 fallback 链**
+  - fallback 链：DEFAULT = [cursor-grok-4.6-high, composer-2.5, cursor-grok-4.6-medium]；
+    可用环境变量 CURSOR_SUBAGENT_MODELS 覆盖（如前置 claude-opus-5-thinking-high，额度满自动降级）
+  - 检测：usage limit / Cannot use this model / hit your usage limit → 换下一模型；任务级错误直接抛
+  - 全链失败 → 错误信息带链明细，编排器(AG)可改派其它 subagent provider（spawn=deepseek 等）
+  - 生效需重启 dsh-web.service；实测链端：claude=usage limit(9/8重置)、grok=FALLBACK-OK
+  - 备份：cursor-provider.js.bak-20260902-1546
+- **AG→模型映射表（2026-09-02，docs/AGENT_MODEL_MAPPING.md）**
+  - 30 个 vcompany preset 全映射；分级 T0(claude-opus/gpt-5.6) T1(sonnet/fable) T2(grok/composer) T3(deepseek) T4(ollama qwen)
+  - fallback：usage limit→链内降档；Cursor 不通→deepseek→qwen（OLLAMA 最终兜底，用户指定不用 deepseek API 兜底，用本地）
+  - 用户决策：本轮只要映射文档；cursor-provider 跨通道 fallback（cursor→ollama）待下轮
