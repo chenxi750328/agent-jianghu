@@ -66,11 +66,16 @@ pi-ai 通过 `installSettingsSection` 动态注册 route：改完 settings.yaml 
 
 ## 协议要点（对接 cursor-agent stream-json）
 
-- `assistant` 事件：**有 `timestamp_ms`** 的是增量分片（转发为 content delta）；
-  **无 `timestamp_ms`** 的是完整文本重发（跳过，避免重复）
+- `assistant` 事件有三种形态：**独立分片**（"P"、"ONG"）、**累积分片**（"P"、"PONG"，
+  带 timestamp_ms）、**完整文本重发**（最后一条）。网关用**前缀去重**统一处理：
+  - `t == acc` 或 `t` 是 `acc` 前缀 → 跳过（重发）
+  - `t` 以 `acc` 开头 → 只发增量 `t[len(acc):]`
+  - 否则 → 独立分片，直接发
 - `thinking` subtype=delta → `reasoning_content` delta
 - `result` 事件：`result` 为权威全文，`usage` → prompt/completion/total tokens
 - 流式结束：`finish_reason: stop` chunk → `data: [DONE]`
+- 修正 delta 仅在 `!result.includes(acc)`（真丢内容）时发出，避免兜底自身造成重复
+- 回归测试：长回复（>200 token）流式拼接后相邻重复短语必须为 0（见 `/tmp/dedup-test.out`）
 
 ## 已知限制
 
