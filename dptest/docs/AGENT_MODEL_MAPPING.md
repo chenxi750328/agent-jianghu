@@ -5,10 +5,14 @@
 
 ## 1. 模型资源分级（当前可用性）
 
-| 档 | 模型（Cursor id 走代理后） | 可用性（2026-09-02） |
-|---|---|---|
-| **T0 重思考** | `claude-opus-5*`、`gpt-5.6-sol*` | ⚠️ Ultra API 额度本月耗尽，**9/8/2026 重置** |
-| **T1 中档** | `claude-sonnet-5*`、`claude-fable-5*`、`gpt-5.6*` | ⚠️ 同上（同池额度） |
+| 档 | 模型（Cursor id 走代理后） | 定位 | 可用性（2026-09-02） |
+|---|---|---|---|
+| **T0 顶配** | `claude-fable-5*`（NO ZDR） | **Anthropic 最贵旗舰**（Mythos 级，Opus 的 2 倍价） | ⚠️ Ultra 池额度耗尽，**9/8/2026 重置** |
+| **T1 旗舰** | `claude-opus-5*`、`gpt-5.6-sol*`/`max` | 旗舰（Opus 为 Fable 半价） | ⚠️ 同上（同池） |
+| **T2 中档** | `claude-sonnet-5*`、`gpt-5.6*` | 中档 | ⚠️ 同上（同池） |
+| **T3 Cursor 通用** | `cursor-grok-4.6-high/xhigh`、`composer-2.5` | 额度内 | ✅ |
+| **T4 DeepSeek** | `deepseek-v4-pro`/`flash` | 常开 | ✅ |
+| **T5 本地兜底** | `qwen3.8:27b`（ollama） | 免费离线 | ✅ |
 | **T2 Cursor 通用** | `cursor-grok-4.6-high/xhigh`、`composer-2.5` | ✅ 额度内（代理后） |
 | **T3 DeepSeek** | `deepseek-v4-pro` / `deepseek-v4-flash`（官方） | ✅ 常开 |
 | **T4 本地兜底** | `qwen3.8:27b`（ollama 11434，免费离线） | ✅ 永远可用（慢） |
@@ -21,10 +25,10 @@
 
 ```
 首选（按 AG 表）
-  ├─ usage limit / Cannot use → 链内下一档（T0→T1→T2）
+  ├─ usage limit / Cannot use → 链内下一档（T0→T1→T2→T3）
   ├─ Cursor 整体不通（Connect error / 网络 / agent error）
-  │     └─> deepseek-v4-flash（T3，官方 API）
-  │           └─> qwen3.8:27b（T4，本地 ollama，最终兜底）
+  │     └─> deepseek-v4-flash（T4，官方 API）
+  │           └─> qwen3.8:27b（T5，本地 ollama，最终兜底）
   └─ 任务级错误（模型跑起来了但任务失败）→ 不降级，报错回编排器（AG 决策改派）
 ```
 
@@ -33,7 +37,10 @@
 
 ## 3. AG 映射表（30 个 preset）
 
-图例：`首选 / F1 / F2 / 兜底`；兜底统一 `qwen3.8:27b`（表内省略，标 `→qwen`）。
+图例：`首选 / F1 / F2 / 兜底`；兜底统一 `qwen3.8:27b`（表内省略，标 `→qwen`）
+
+> **Fable 5 定位修正**：Anthropic 2026 新一代层级 **Fable(最贵旗舰,NO ZDR) > Opus(半价旗舰) > Sonnet(中档) > Haiku**。
+> 此前误将 fable 与 sonnet 同归 T1；实际 fable 是最顶配——仅最高价值任务（架构终审/总裁级决策）使用，日常旗舰用 opus。。
 
 ### 3.1 决策/治理层（重思考，T0 优先）
 | preset | AG（角色） | 首选 | F1 | F2 | 兜底 |
