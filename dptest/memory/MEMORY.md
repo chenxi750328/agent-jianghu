@@ -15,31 +15,38 @@
 ## Cursor CLI 集成（2026-09-02 升级 v2：常驻+热启动+会话保持）
 - **cursor-gateway.js v2**：OpenAI 兼容网关，127.0.0.1:45200，**systemd user unit 常驻**
   （cursor-gateway.service，Restart=always + 开机自启；改代码后 `systemctl --user restart cursor-gateway`）
-- **会话保持**：DSH会话 → cursor chatId 映射，持久化 `~/.dsh/cursor-gateway-state.json`（LRU 100/7天）
+- **会话保持**：DSH 会话 → cursor `chatId` 映射，持久化 `~/.dsh/cursor-gateway-state.json`（LRU 100/7天）
 - **会话 key** = sha1(system+首条user+model)；warm 轮 `--resume chatId` + 只发最后条 user（增量）
-- **实测**：cold 28.2s → warm 11.8s（-58%），上下文延续
-- **记忆分工**：对话历史 = DSH 会话层（~/.dsh/sessions）；长期记忆 = AG preset 机制
-  （MEMORY.md，AG 自己读写）；网关只做 KV/会话复用
+- **实测（journal 11:47）**：model `auto` cold 28197ms → warm `--resume 3aa097ec-…` 11780ms（-58%）
+- **不是常驻 CLI 进程**：每轮仍 spawn 一个 `cursor-agent -p`；持久的是 Cursor 云端 chatId，不是本地进程
+- **记忆分工**：对话历史 = DSH 会话层（~/.dsh/sessions）；长期记忆 = AG preset（MEMORY.md）；网关只做 KV/会话复用
 - cursor-agent.sh 已支持绝对路径解析（systemd PATH 不含 ~/.local/bin 的坑）
 - 流式关键点：assistant 事件三种形态（独立分片/累积分片/完整重发），**前缀去重**统一处理
+- 文档债：`docs/CURSOR_GATEWAY.md`「已知限制」第 3/4 条仍写「无会话保持 / 未做队列」，与 v2 代码不符
+
+## DSH vs Cursor CLI 分工（2026-09-02 核对）
+- **会话**：DSH 事件日志是 GUI 真源（`ctx.sessionPersistence`）；网关另存 DSH→cursor `chatId`；CLI 云端 chat 才是 warm 轮模型上下文。key 不含 DSH session id。
+- **上下文**：DSH 负责组装系统提示/工具说明/sandbox 快照、compaction、token meter；warm 时网关丢掉 DSH 全量 messages，只把最后一条 user 交给 `--resume`。Foveance 压缩只对 `deepseek-official`。
+- **工具**：双循环。DSH 工具（bash/fs/jobs…）走 DSH 执行器；本路 LLM 网关不回 `tool_calls`，实际干活的是 cursor-agent 自带工具。另有 host 插件 `cursor-provider`（`--yolo`，给 `subagent_cursor`，与主聊天无关）。
+- **权限**：DSH `workspace-write` + `approval=ask` 只约束 DSH 工具。CLI 主路是 `--trust -f`，不经 DSH 沙箱/审批。
 
 ## 限制与坑
 - Cursor provider 下 DSH 工具链不执行（cursor-agent 自管工具，DSH 只拿到文本）
-- 每请求 spawn 一个 cursor-agent 进程（约 7s 含 prefill 开销），无会话保持（可用 --resume/--continue 改进）
-- 网关需常驻；机器重启后要手动拉起（无 systemd unit，待办）
+- 每请求仍 spawn 一个 cursor-agent 进程；warm 跳过全量 prefill，但仍有 CLI 启动开销
+- 会话 key 不含 DSH session id，只绑 system+首条 user+model：换模型或首条 user 变了会走 cold
 - 备份：~/.dsh/settings.yaml.bak-20260902-113401
 
-## 本路实况（2026-09-02 本会话核对）
-- 不是 Cursor 侧「流式持久会话」。分层是：DSH 会话持久 + 每轮 SSE；Cursor 侧 `-p` 一次性进程。
-- 活进程：`dsh web` :3080、`cursor-gateway.js` :45200；本轮 `cursor-agent -p --output-format stream-json --stream-partial-output --model cursor-grok-4.6-xhigh`，无 `--resume`。
-- 历史连续性靠 DSH 把 messages 展平进 prompt（整段对话在 argv 里），外加 `memory/MEMORY.md`；cursor-agent chatId 不跨轮。
-- 流式两跳：stream-json NDJSON → 网关 OpenAI SSE → DSH `ctx.llm.stream` / BlockAssembler → Web。
-- 分片与 `result.result` 不一致时网关会再 append 全文 delta，GUI 可能出现回复重复。
+## 本路实况（2026-09-02 11:52 核对）
+- 网关 v2 在跑：`cursor-gateway.service` since 11:47:14；`/state` 现有 2 条（auto 测试 + 本 grok 对话）
+- 本 DSH 对话 key `b10866d1cceffdea32e3` → chatId `64498b0b-88c1-4a14-83da-9c93f9fc128d`
+- 11:49:50 grok **cold** 90287ms（重启后该 key 第一次）；11:52:02 用户问「现在呢」→ **`--resume` warm**，prompt 仅为 `现在呢`
+- 流式两跳不变：stream-json NDJSON → 网关 OpenAI SSE → DSH `ctx.llm.stream` / BlockAssembler → Web
 
 ## 待办
-- [ ] cursor-gateway 常驻化（systemd user unit）
+- [x] cursor-gateway 常驻化（systemd user unit）
+- [x] `--resume` 会话保持 + 同 key 排队
 - [ ] git 提交 dptest 内容（范围/身份待用户确认；排除 .cursor-api-key/.cursorhome/.cursorcfg）
-- [ ] 可选：--resume 会话保持、多请求排队
+- [ ] 修正 `docs/CURSOR_GATEWAY.md` 已知限制第 3/4 条（已过时）
 
 ## Git 基建（2026-09-02 修正/确认）
 - /home/cx 大仓 git root；.git 曾混有 49 个 root 遗留文件（HEAD/COMMIT_EDITMSG 等），已 sudo chown cx:cx 修复
@@ -47,3 +54,19 @@
 - vcompany 仓独立于大仓；vcompany-commit.sh 已支持 --repo <path> 与 --as chenxiaojiu
 - vcompany-git-authors.json 已注册 陈小九 <chenxiaojiu@vcompany.local>（roles: syseng 借激活位）
 - 首次提交 INF-003：vcompany 仓 246967e（syseng 身份）、大仓 098336ccc4（陈小九身份，未推远端）
+
+## 模型层桥 cursor-bridge（2026-09-02 验证通过，编排器模式）
+- **需求**：用户要 DSH 主会话当编排器；CLI 网关（黑盒）不满足——agent 输出被 DSH 代码当模型文本处理，编排失控
+- **方案**：社区逆向桥 [egoist/cursor-openai-api](https://github.com/egoist/cursor-openai-api)（npm 0.0.2）
+  - 部署：`~/.local/share/cursor-openai-api/`；systemd `cursor-bridge.service`，端口 **45201**
+  - 认证：`POST api2.cursor.sh/auth/exchange_user_api_key` + Bearer crsr_ key → access/refresh token
+    （跳过浏览器 OAuth！）；存 `~/.config/cursor-openai-api/credentials.json`；约 55min 过期，
+    刷新：`node ~/.local/share/cursor-openai-api/refresh-credentials.mjs`
+  - DSH 注册：`llm-pi-ai.providers.cursor-bridge`（14 模型，baseURL http://127.0.0.1:45201/v1）
+- **验证**：/v1/models 23 模型；tool_calls 透传（delta.tool_calls + finish_reason:"tool_calls"，不执行）；
+  tool 结果回传 → resume → 最终文本 ✅
+- **协议**：Cursor agent.v1.AgentService/Run（Connect/gRPC，经 node http2 子进程 h2-bridge）；总是 SSE 流式返回
+- **patch 4 处**（node 22）：import 扩展名 / import.meta.dir / require→ESM / Bun.*→node（详见 docs）
+- **风险**：逆向 Cursor ToS（封号风险，用户知情）；0.0.2 早期版；token 过期需手动刷新
+- **替代品**：pwnapplehat/Cursor-OpenAI（更完整，需 GitHub 7890 代理，未验证）
+- 三个 provider 并存：cursor（CLI 黑盒 45200）、cursor-bridge（模型层 45201）、ollama（11434）
