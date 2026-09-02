@@ -111,3 +111,56 @@ pi-ai 通过 `installSettingsSection` 动态注册 route：改完 settings.yaml 
 
 `cd /home/cx/dptest && ./cursor-agent.sh models` 列出账户当前可用模型，
 同步改 `cursor-gateway.js` 的 `MODELS` 常量与 settings.yaml 的 models 列表。
+
+---
+
+# 模型层桥（cursor-bridge）— 编排器模式（推荐）
+
+CLI 网关（上面）是 **agent 黑盒**：cursor 自己执行工具，DSH 编排被架空。
+要"DSH 主会话当编排器"，用 **模型层桥**：Cursor 只当大脑，`tool_calls` 透传给
+DSH 执行，结果回传后 Cursor 继续——DSH 的 agent 循环、沙箱、审批链完整生效。
+
+## 架构
+
+```
+DSH 编排器 ←tool_calls/结果→ 桥 :45201 (OpenAI 兼容 SSE)
+   └─ 桥内部: Connect/gRPC (agent.v1.AgentService/Run, api2.cursor.sh)
+   └─ 工具执行权在 DSH（沙箱/审批），Cursor 只推理
+```
+
+来源：社区逆向项目 [egoist/cursor-openai-api](https://github.com/egoist/cursor-openai-api)
+（npm 0.0.2，Bun 专属，见下方 patch 记录）。
+
+## 部署（已完成，systemd 常驻）
+
+- 安装位置：`~/.local/share/cursor-openai-api/`（npm tarball + node_modules + patches）
+- 服务：`cursor-bridge.service`（systemd user，`PORT=45201`，Restart=always）
+- 认证：**crsr_ API key 直接换 token**（跳过浏览器 OAuth）：
+  `POST https://api2.cursor.sh/auth/exchange_user_api_key`，`Authorization: Bearer <crsr_ key>`，body `{}`
+  → 返回 accessToken/refreshToken，写入 `~/.config/cursor-openai-api/credentials.json`
+- **token 约 55 分钟过期**：跑 `node ~/.local/share/cursor-openai-api/refresh-credentials.mjs` 重新换
+  （或 `systemctl --user restart cursor-bridge` 前先刷新）
+- DSH 注册：`llm-pi-ai.providers.cursor-bridge`（14 模型，baseURL `http://127.0.0.1:45201/v1`）
+
+## 验证结果（2026-09-02 实测）
+
+1. `/v1/models` → 23 模型 ✅
+2. **tool_calls 透传**：带 tools 请求 → SSE 返回 `delta.tool_calls`（name+arguments）+ `finish_reason:"tool_calls"`，**未执行工具** ✅
+3. **结果回传**：tool 消息回传 → 桥 resume → 模型继续 → 最终文本 ✅
+4. 注意：桥**总是 SSE 流式返回**（即使 stream=false）；回复含 `<think>` 标签（Cursor 思考格式）
+
+## Patch 记录（0.0.2 在 node 22 下修复 4 处）
+
+1. `dist/*.js`：无扩展名 import（Bun 允许，node ESM 不认）→ sed 加 `.js`
+2. `dist/proxy.js`：`import.meta.dir`（node 22.22 undefined）→ `fileURLToPath(new URL(...))`
+3. `dist/cli-auth.js`：`require("node:fs")`（ESM 下 undefined，被 catch 吞 → 误报 Not logged in）→ ESM import
+4. `Bun.spawn`/`Bun.serve`/`Bun.sleep` → node `spawn`/`createServer`/`setTimeout`
+   （`Bun.serve` 的 fetch handler 适配为 node http：body 收集 → `Request` → handler → Response 流式写回）
+
+## 风险
+
+- **ToS/封号**：逆向 Cursor 服务违反其 ToS；用 crsr_ key 换 token 属于灰色地带，**知情风险**
+- 版本早期（0.0.2），作者迭代快；上游升级后需重新打 patch
+- token 过期需刷新；桥无内置自动刷新（见上）
+- 替代品：[pwnapplehat/Cursor-OpenAI](https://github.com/pwnapplehat/Cursor-OpenAI)
+  （声称 80+ 模型/会话/自动启动，更完整；需 GitHub 7890 代理拉取，未验证）
