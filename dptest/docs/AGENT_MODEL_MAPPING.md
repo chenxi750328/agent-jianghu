@@ -153,3 +153,43 @@ Cursor agent 任务有真实副作用。降级/重试会**同一任务跑两遍*
 | 未开始超时安全重试 | ❌ 无超时检测 | 补首 token 超时检测 |
 | 执行中停顿等待 | ✅ 无总超时（天然等待） | 补心跳报告 |
 | 跨通道 fallback → ollama | ❌ | 下轮扩展 |
+
+## 7. 成本-频度-职责 三维决策（2026-09-02 补充）
+
+### 维度定义
+| 维度 | 档位 | 判据 |
+|---|---|---|
+| **职责质量敏感度 S** | S-高：决策/架构/审批/终审（一次成型，错成本大）<br>S-中：开发/补丁/评审/需求（要质量，可迭代）<br>S-低：例行/探针/纪要/巡检/文案（模板化） | 任务性质 |
+| **调用频度 F**（outbox 实测近似） | F-高：流水线例行（如陈小六 822 条）<br>F-中：按需任务（陈正飞 22、评审类）<br>F-低：决策/审批/里程碑点 | outbox/任务量 |
+| **成本档 C** | C1 Ultra 池（fable/opus/sonnet/gpt 共享，**9/8 重置稀缺**）<br>C2 grok/composer（额度内，月度有限）<br>C3 deepseek API（按量，慎用）<br>C4 qwen 本地（免费，慢） | 池/计费 |
+
+### 决策规则（成本-质量最优，不是角色最优）
+```
+S-高 × F-低  → fable/opus     （好钢刀刃：架构终审/VP/门禁，一天几次）
+S-中 × F-中  → sonnet/grok-high（开发/评审主力；池尽自动 grok）
+S-低 × F-高  → qwen 本地 / grok-medium（例行流水线别碰池子，陈小六 822 条走免费）
+S-低 × F-低  → grok-medium / composer
+任何 S × F 的 Cursor 通道不可用 → deepseek → qwen（T4/T5 链）
+```
+
+### 主要 AG 三维行（频度取自 outbox 实测，2026-09-02）
+| preset | S | F(量) | 推荐主链（成本感知） | 策略 |
+|---|---|---|---|---|
+| vcompany-main / pm-po / vp | 高 | 低 | fable-5 → opus-5 → grok-high | 决策点，频度低，可烧 C1 |
+| vcompany-arch / qa(门禁) | 高 | 低-中 | opus-5 → sonnet-5 → grok-high | 评审低频高价值 |
+| vcompany-claude-agent(审批) | 高 | 中 | sonnet-5 → grok-high | 审批量大时降 sonnet 省池 |
+| vcompany-cursor-agent / dev | 中 | 中(22) | sonnet-5 → grok-high → composer | 开发主力，池尽降 grok |
+| vcompany-chenfangxian(草图) | 中 | 低 | sonnet-5 → grok-high | — |
+| vcompany-syseng(CI/提交) | 中 | 中 | deepseek-pro → grok-high | C3 常开保底 |
+| vcompany-llama-agent(测试) | 中-低 | 高(12) | grok-medium → qwen | 测试探针别烧池 |
+| vcompany-chenfangduan/fangsi(需求/约束) | 中 | 中-低 | deepseek-pro → grok-high | 文档型，C3 划算 |
+| **chenxiaojiu（本地域）** | 中 | 中 | deepseek-flash → qwen → grok-medium | 本来就管本地模型 |
+| vcompany-qwen(文案) | 低 | 高 | qwen → deepseek-flash | 免费优先 |
+| vcompany-gemini(MKT) | 低-中 | 中 | gemini-3.7 → grok-medium | Gemini 订阅优先（另计） |
+| vcompany-chenzhengqiu(探针) | 低 | 高 | **Shell 直跑** | 禁模型 |
+| vcompany-chenzhengqi / chenzhengfei 批量流 | 低 | 高 | grok-medium → qwen | 高频例行 |
+
+### 池子预算策略（Ultra 池 9/8 重置，月内有限）
+1. **重置前（现在）**：T0/T1/T2 全池尽 → 实际自动走 grok（T3）——映射表高优模型是"池恢复后"目标
+2. **池恢复后**：C1 只给 S-高×F-低；S-中主力 sonnet/grok；S-低一律不碰池
+3. **省池铁律**：F-高的例行 AG 永久锁 qwen/grok-medium（哪怕池有额度）——822 条×opus 会把池一天烧干
