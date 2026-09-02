@@ -7,25 +7,45 @@
 
 ```
 DSH Web (3080) → ctx.llm (dsh-llm-pi-ai)
-   └─ providers.cursor → http://127.0.0.1:45200/v1  (cursor-gateway.js)
+   └─ providers.cursor → http://127.0.0.1:45200/v1  (cursor-gateway.js v2, systemd 常驻)
         └─ spawn cursor-agent -p --output-format stream-json --stream-partial-output
+             │    （warm 轮带 --resume <chatId>，只发增量）
              └─ Cursor API (api2.cursor.sh, key 在 .cursor-api-key)
 ```
+
+## v2：常驻 + 热启动 + 会话/上下文管理
+
+- **常驻**：systemd user unit `cursor-gateway.service`（Restart=always，开机自启）
+- **会话保持**：网关把 DSH 会话映射到 cursor 服务端 chatId，持久化在
+  `~/.dsh/cursor-gateway-state.json`（LRU 100 条 / 7 天过期）
+- **会话 key** = `sha1(system + 首条 user + model)`：同一 DSH 会话的后续轮命中同一映射，
+  换模型/换会话自动分流
+- **热启动**：warm 轮 `--resume <chatId>` + 只发最后一条 user（增量），跳过全量 prefill。
+  实测 cold 28.2s → warm 11.8s（-58%），上下文延续（记得首轮信息）
+- **串行化**：同 key 请求排队，避免 cursor resume 交错
+- **容错**：resume 失效（服务端会话过期）自动回退 cold 重建
+- **记忆归属**：对话历史由 DSH 会话层持久化（~/.dsh/sessions）；长期记忆由 AG preset
+  机制管理（MEMORY.md，AG 自己读写）；网关只做 KV/会话复用，不承担语义记忆
 
 ## 文件
 
 | 文件 | 作用 |
 |---|---|
-| `cursor-agent.sh` | 沙箱包装：HOME/XDG 重定向 + key 注入 + `-p --trust -f` |
-| `cursor-gateway.js` | OpenAI 兼容网关（node 无依赖）：/v1/models、/v1/chat/completions、/healthz |
+| `cursor-agent.sh` | 沙箱包装：HOME/XDG 重定向 + key 注入 + `-p --trust -f`（已支持绝对路径解析，适配 systemd 环境） |
+| `cursor-gateway.js` | OpenAI 兼容网关 v2（node 无依赖）：/v1/models、/v1/chat/completions、/healthz、/state |
+| `~/.config/systemd/user/cursor-gateway.service` | systemd user unit（ExecStart 指向网关） |
 | `.cursor-api-key` | Cursor API key（0600，**不入库**） |
 
 ## 启动 / 停止 / 自检
 
 ```bash
-node /home/cx/dptest/cursor-gateway.js &            # 启动（默认 127.0.0.1:45200）
-curl -s http://127.0.0.1:45200/healthz              # → ok
-curl -s http://127.0.0.1:45200/v1/models            # 模型目录
+systemctl --user enable --now cursor-gateway       # 常驻启动（开机自启）
+systemctl --user status cursor-gateway             # 状态
+systemctl --user restart cursor-gateway            # 重启（改代码后）
+systemctl --user stop cursor-gateway               # 停止
+curl -s http://127.0.0.1:45200/healthz             # → ok
+curl -s http://127.0.0.1:45200/v1/models           # 模型目录
+curl -s http://127.0.0.1:45200/state               # 会话映射快照
 # 非流式
 curl -s -X POST http://127.0.0.1:45200/v1/chat/completions \
   -H 'Content-Type: application/json' \
@@ -34,10 +54,11 @@ curl -s -X POST http://127.0.0.1:45200/v1/chat/completions \
 curl -sN -X POST http://127.0.0.1:45200/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{"model":"cursor-auto","stream":true,"messages":[{"role":"user","content":"hi"}]}'
-pkill -f cursor-gateway.js                           # 停止
 ```
 
-环境变量：`CURSOR_GATEWAY_PORT` / `CURSOR_GATEWAY_HOST` / `CURSOR_AGENT_SH` / `CURSOR_GATEWAY_WORKSPACE`。
+环境变量：`CURSOR_GATEWAY_PORT` / `CURSOR_GATEWAY_HOST` / `CURSOR_AGENT_SH` /
+`CURSOR_GATEWAY_WORKSPACE` / `CURSOR_GATEWAY_STATE_FILE` / `CURSOR_GATEWAY_SESSION_TTL_MS` /
+`CURSOR_GATEWAY_SESSION_MAX` / `CURSOR_GATEWAY_DEBUG`。
 
 ## DSH 侧配置（~/.dsh/settings.yaml）
 
