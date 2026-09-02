@@ -1,0 +1,15 @@
+# 敏感文件 — 绝不入库
+.cursor-api-key
+
+# Cursor 运行时目录
+.cursorhome/
+.cursorcfg/
+
+# 非交付测试/参考目录
+cursor-test/
+e2e-test/
+vcompany-ref/
+
+# 运行时产物
+*.log
+node_modules/
