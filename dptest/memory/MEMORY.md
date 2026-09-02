@@ -69,7 +69,9 @@
   tool 结果回传 → resume → 最终文本 ✅
 - **协议**：Cursor agent.v1.AgentService/Run（Connect/gRPC，经 node http2 子进程 h2-bridge）；总是 SSE 流式返回
 - **2026-09-02 修**：带历史 turns 的请求会 `Connect error internal: Error`（DSH 切 BRIDGE 即中招）。
-  `dist/proxy.js` 已把先前轮次展平进当前 user；tool resume 仍走 live stream。需 restart cursor-bridge。
+  `dist/proxy.js` + `src/proxy.ts` 已把先前轮次展平进当前 user；tool resume 仍走 live stream。
+  备份：`dptest/cursor-bridge-patches/`。12:38 复测：composer-2.5 + 先验轮 + 10 个 DSH 扁平 tools，
+  SSE 200 / READY / err=False / 5.8s。桥 pid 316648 since 12:35，GUI 仍是 http://127.0.0.1:3080。
 - **patch 4 处**（node 22）：import 扩展名 / import.meta.dir / require→ESM / Bun.*→node（详见 docs）
 - **风险**：逆向 Cursor ToS（封号风险，用户知情）；0.0.2 早期版；token 过期需手动刷新
 - **替代品**：pwnapplehat/Cursor-OpenAI（更完整，需 GitHub 7890 代理，未验证）
@@ -78,3 +80,20 @@
   桥原只认 `{type:function,function:{...}}` → `t.function` undefined 崩；已修 `const fn = t.function || t;`
   ② `Connect error internal` 还有服务端瞬时限流因素（连续测试触发、冷却恢复、glm/kimi 报 resource_exhausted）
   ③ 已给 cursor-bridge 配 retryPolicy（maxRetries 3 + backoff）兜底
+- **token 自动刷新（2026-09-02 改）**：原先 token 闭包在启动时，timer 刷新后还 `restart`
+  桥 → 在途请求变 ERR，DSH `retryPolicy` 连打 3 次。现 `cli.js` 每请求重读 credentials，
+  剩余 <2min 自动 exchange；timer 只写文件不重启。14:30 起不应再因刷新重启。
+- **GUI 两问（14:09）结论**：① 桥「还是 ERR」不是 turns 没修好，是 token 过期后
+  14:06:49 重启、14:07:08 timer 再 restart，在途 SSE 被掐，DSH maxRetries=3 连打出多颗 ERR。
+  桥 pid 421895 since 14:16:44 已加载 resolveAccessToken；token 至 15:02。
+  ② 「回复重复」是 CLI `:45200`（本会话仍走这条），旧网关把 stream 分片再整段
+  `result.result` 追加；DSH compaction 还把同一摘要灌了三遍。磁盘已改
+  `cursor-gateway.js`，但进程仍是 11:47 的 pid 262587，须等本轮 SSE 结束后再 restart。
+- **官方 SDK 网关 cursor-sdk（2026-09-02 部署，45202，systemd cursor-sdk.service）**
+  - pwnapplehat/Cursor-OpenAI，基于官方 @cursor/sdk（非逆向）；安装 ~/.local/share/cursor-openai-gateway/
+  - 188 模型目录但账号可用仅 grok/composer（claude/gpt/gemini/glm/kimi 调用 500）
+  - DSH 注册 cursor-sdk provider（9 模型）；替代 egoist 桥（45201 仍运行，有 glm/kimi）
+  - **身份结论（修正）**：所有 Cursor 通道（CLI/逆向桥/官方 SDK）模型主身份都是 Cursor 模型；
+    对话注入 persona 被防注入拒绝（SDK 网关实测拒绝扮演陈小九）。
+    用户 CLI 里"没这问题"= 双身份配合（主身份仍是 Grok）。完整 persona 只能 DeepSeek/本地 Qwen
+- 代理：Windows 宿主 172.28.16.1:7890（http，GitHub 节点时通时不通；127.0.0.1 不通）
