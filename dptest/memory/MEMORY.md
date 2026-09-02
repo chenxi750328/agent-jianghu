@@ -122,3 +122,5 @@
   - 30 个 vcompany preset 全映射；分级 T0(claude-opus/gpt-5.6) T1(sonnet/fable) T2(grok/composer) T3(deepseek) T4(ollama qwen)
   - fallback：usage limit→链内降档；Cursor 不通→deepseek→qwen（OLLAMA 最终兜底，用户指定不用 deepseek API 兜底，用本地）
   - 用户决策：本轮只要映射文档；cursor-provider 跨通道 fallback（cursor→ollama）待下轮
+- **Fable 5 档位修正（2026-09-02）**：Claude 2026 层级 = **Fable(最贵旗舰,Mythos 级,Opus 2 倍价,NO ZDR) > Opus(半价旗舰) > Sonnet(中档) > Haiku**。
+  曾误标 fable=T1(与 sonnet 同档)；实际 T0 顶配，仅最高价值任务用
