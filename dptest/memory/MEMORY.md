@@ -12,19 +12,16 @@
 - 多会话（HERMES/DPHARNESS 等客户端）= 排队串行（-np 1），非并行；内存贴顶（swap 2.1GB）
 - 128K 全开靠 KV q8_0 量化（fp16 KV 需 16GB 超内存）；想并行需降 64K 档 + OLLAMA_NUM_PARALLEL=2
 
-## Cursor CLI 集成（本次会话建立）
-- cursor-agent：/home/cx/.local/bin/cursor-agent → versions/2026.08.11-e8db854（真实二进制）
-- API key：/home/cx/dptest/.cursor-api-key（crsr_ 开头，0600，**绝不可提交 git**）
-- 包装脚本：/home/cx/dptest/cursor-agent.sh（HOME/XDG 重定向 + key 注入 + -p --trust -f）
-- **cursor-gateway.js**：OpenAI 兼容网关，127.0.0.1:45200，包 cursor-agent 转 SSE
-  - 流式关键点：assistant 事件分片有 timestamp_ms（增量），最后完整重发无 timestamp_ms → 只发有 ts 的，result.result 权威兜底
-  - **2026-09-02 修复**：长回复时 cursor 发"累积式"分片（带 ts），"带 ts 就发"导致每句重复两遍。
-    改为**前缀去重**：t==acc 或 t 是 acc 前缀 → 跳过；t 以 acc 开头 → 只发增量；否则 → 独立分片直接发。
-    修正 delta 仅在 `!result.includes(acc.content)`（真丢内容）时触发，防兜底自身重复。
-  - thinking delta → reasoning_content
-- DSH 注册：~/.dsh/settings.yaml → llm-pi-ai.providers.cursor（9 模型，api: openai-completions，baseURL http://127.0.0.1:45200/v1）
-- DSH 机制：LLM 层 = ctx.llm + adapter 插件；dsh-llm-pi-ai 通过 settings 段动态注册 route（installSettingsSection）
-- 账户可用模型：cursor-grok-4.6 系列 / composer-2.5 / kimi-k3 / glm-5.2 / auto
+## Cursor CLI 集成（2026-09-02 升级 v2：常驻+热启动+会话保持）
+- **cursor-gateway.js v2**：OpenAI 兼容网关，127.0.0.1:45200，**systemd user unit 常驻**
+  （cursor-gateway.service，Restart=always + 开机自启；改代码后 `systemctl --user restart cursor-gateway`）
+- **会话保持**：DSH会话 → cursor chatId 映射，持久化 `~/.dsh/cursor-gateway-state.json`（LRU 100/7天）
+- **会话 key** = sha1(system+首条user+model)；warm 轮 `--resume chatId` + 只发最后条 user（增量）
+- **实测**：cold 28.2s → warm 11.8s（-58%），上下文延续
+- **记忆分工**：对话历史 = DSH 会话层（~/.dsh/sessions）；长期记忆 = AG preset 机制
+  （MEMORY.md，AG 自己读写）；网关只做 KV/会话复用
+- cursor-agent.sh 已支持绝对路径解析（systemd PATH 不含 ~/.local/bin 的坑）
+- 流式关键点：assistant 事件三种形态（独立分片/累积分片/完整重发），**前缀去重**统一处理
 
 ## 限制与坑
 - Cursor provider 下 DSH 工具链不执行（cursor-agent 自管工具，DSH 只拿到文本）
