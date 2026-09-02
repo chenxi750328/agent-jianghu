@@ -148,6 +148,10 @@ DSH 编排器 ←tool_calls/结果→ 桥 :45201 (OpenAI 兼容 SSE)
 2. **tool_calls 透传**：带 tools 请求 → SSE 返回 `delta.tool_calls`（name+arguments）+ `finish_reason:"tool_calls"`，**未执行工具** ✅
 3. **结果回传**：tool 消息回传 → 桥 resume → 模型继续 → 最终文本 ✅
 4. 注意：桥**总是 SSE 流式返回**（即使 stream=false）；回复含 `<think>` 标签（Cursor 思考格式）
+5. **历史 turns 坑（2026-09-02 修）**：Cursor `AgentService/Run` 对「新 conversationId + 已填 turns」返回
+   `Connect error internal: Error`。DSH 切到 BRIDGE 会把整段对话打过来，GUI 就显示
+   `[Error: Connect error internal: Error]`。桥已把先前 user/assistant 展平进当前 user 文本，
+   每次当首轮发；同一步的 tool 结果仍走 live stream resume。改完需 `systemctl --user restart cursor-bridge`。
 
 ## Patch 记录（0.0.2 在 node 22 下修复 4 处）
 
@@ -164,3 +168,17 @@ DSH 编排器 ←tool_calls/结果→ 桥 :45201 (OpenAI 兼容 SSE)
 - token 过期需刷新；桥无内置自动刷新（见上）
 - 替代品：[pwnapplehat/Cursor-OpenAI](https://github.com/pwnapplehat/Cursor-OpenAI)
   （声称 80+ 模型/会话/自动启动，更完整；需 GitHub 7890 代理拉取，未验证）
+
+## 故障排查（2026-09-02）
+
+### `[Error: Connect error internal: Error]` / `resource_exhausted`
+**性质**：Cursor 服务端**瞬时限流/抖动**（连续请求或高峰期触发；冷却 30-60s 恢复；
+glm/kimi 曾报 resource_exhausted = 订阅配额/速率）。不是桥或 DSH 配置问题。
+**缓解**：`cursor-bridge` provider 已配 `retryPolicy: {mode: normal, maxRetries: 3, backoff...}`，
+DSH 层自动重试；仍失败时等 1 分钟或换模型（grok 系列最稳）。
+
+### 桥 500: `Cannot read properties of undefined (reading 'parameters')`
+**根因**：DSH 的 pi-ai 发 tools 用**顶层格式** `{name, description, parameters}`，
+桥原代码只认 OpenAI wrapper `{type:"function", function:{...}}` → `t.function` 为 undefined。
+**修复**：`buildMcpToolDefinitions` 改为 `const fn = t.function || t;`（兼容两种格式）。
+重放 DSH 完整请求（25 工具 + 6KB system）验证通过。

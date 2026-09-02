@@ -36,11 +36,13 @@
 - 会话 key 不含 DSH session id，只绑 system+首条 user+model：换模型或首条 user 变了会走 cold
 - 备份：~/.dsh/settings.yaml.bak-20260902-113401
 
-## 本路实况（2026-09-02 11:52 核对）
-- 网关 v2 在跑：`cursor-gateway.service` since 11:47:14；`/state` 现有 2 条（auto 测试 + 本 grok 对话）
-- 本 DSH 对话 key `b10866d1cceffdea32e3` → chatId `64498b0b-88c1-4a14-83da-9c93f9fc128d`
-- 11:49:50 grok **cold** 90287ms（重启后该 key 第一次）；11:52:02 用户问「现在呢」→ **`--resume` warm**，prompt 仅为 `现在呢`
-- 流式两跳不变：stream-json NDJSON → 网关 OpenAI SSE → DSH `ctx.llm.stream` / BlockAssembler → Web
+## 本路实况（2026-09-02 12:24 核对）
+- 网关 v2 在跑：pid 262587 since 11:49，`:45200`；`/state` 仍 2 条（auto + 旧 grok-xhigh）
+- DSH 默认模型已是 `agent-default-model: cursor-grok-4.6-high`（`~/.dsh/settings.yaml`）
+- 11:52 那条 grok **`--resume` 映射还在**：key `b10866d1cceffdea32e3` → chatId `64498b0b-…`（模型当时是 **xhigh**）
+- **12:23:48 本轮又是 cold**：journal `spawn: --model cursor-grok-4.6-high prompt=<developer>…`，进程 argv **没有** `--resume`，prompt 是从「测试消息」起的全量历史
+- 原因：会话 key = sha1(model+system+首条 user)，模型从 `xhigh` 换成 `high` → 新 key，旧 chatId 用不上。本轮结束后才会写入第三条映射；下一轮同模型才应 warm
+- 流式两跳不变：stream-json NDJSON → 网关 OpenAI SSE → DSH BlockAssembler → Web
 
 ## 待办
 - [x] cursor-gateway 常驻化（systemd user unit）
@@ -66,7 +68,13 @@
 - **验证**：/v1/models 23 模型；tool_calls 透传（delta.tool_calls + finish_reason:"tool_calls"，不执行）；
   tool 结果回传 → resume → 最终文本 ✅
 - **协议**：Cursor agent.v1.AgentService/Run（Connect/gRPC，经 node http2 子进程 h2-bridge）；总是 SSE 流式返回
+- **2026-09-02 修**：带历史 turns 的请求会 `Connect error internal: Error`（DSH 切 BRIDGE 即中招）。
+  `dist/proxy.js` 已把先前轮次展平进当前 user；tool resume 仍走 live stream。需 restart cursor-bridge。
 - **patch 4 处**（node 22）：import 扩展名 / import.meta.dir / require→ESM / Bun.*→node（详见 docs）
 - **风险**：逆向 Cursor ToS（封号风险，用户知情）；0.0.2 早期版；token 过期需手动刷新
 - **替代品**：pwnapplehat/Cursor-OpenAI（更完整，需 GitHub 7890 代理，未验证）
 - 三个 provider 并存：cursor（CLI 黑盒 45200）、cursor-bridge（模型层 45201）、ollama（11434）
+- **排障补充（本会话）**：① 桥 500 bug：DSH tools 是顶层格式 `{name,description,parameters}`，
+  桥原只认 `{type:function,function:{...}}` → `t.function` undefined 崩；已修 `const fn = t.function || t;`
+  ② `Connect error internal` 还有服务端瞬时限流因素（连续测试触发、冷却恢复、glm/kimi 报 resource_exhausted）
+  ③ 已给 cursor-bridge 配 retryPolicy（maxRetries 3 + backoff）兜底
