@@ -146,20 +146,26 @@ function handleChat(req, res) {
       try { evt = JSON.parse(trimmed); } catch { return; }
       lines.push(evt);
       if (evt.type === 'assistant') {
-        // Incremental slices carry timestamp_ms; the final event is a
-        // full-text replay WITHOUT timestamp_ms. Forward only the slices and
-        // let result.result be the authoritative full text.
-        const hasTs = evt.timestamp_ms !== undefined;
-        if (hasTs) {
-          const texts = (evt.message && evt.message.content || [])
-            .filter((c) => c && c.type === 'text')
-            .map((c) => c.text || '');
-          for (const t of texts) {
-            if (t) {
-              acc.content += t;
-              if (stream) sse(res, { object: 'chat.completion.chunk', model: payload.model, choices: [{ index: 0, delta: { content: t }, finish_reason: null }] });
-            }
+        // cursor-agent emits three shapes: independent slices ("P","ONG","-"),
+        // cumulative slices ("P","PONG","PONG-"), and a final full-text replay.
+        // Forward each text exactly once with prefix-dedup: skip replays that
+        // are a prefix of / equal to what we already sent; emit only the delta
+        // beyond our accumulated text when a slice extends it; otherwise treat
+        // the slice as new independent text.
+        const texts = (evt.message && evt.message.content || [])
+          .filter((c) => c && c.type === 'text')
+          .map((c) => c.text || '');
+        for (const t of texts) {
+          if (!t) continue;
+          if (acc.content && (t === acc.content || acc.content.startsWith(t))) {
+            continue; // replay of already-sent text (prefix or equal)
           }
+          let delta = t;
+          if (t.startsWith(acc.content) && acc.content.length < t.length) {
+            delta = t.slice(acc.content.length);
+          }
+          acc.content = (acc.content && t.startsWith(acc.content)) ? t : acc.content + t;
+          if (stream) sse(res, { object: 'chat.completion.chunk', model: payload.model, choices: [{ index: 0, delta: { content: delta }, finish_reason: null }] });
         }
       } else if (evt.type === 'thinking' && evt.subtype === 'delta' && typeof evt.text === 'string') {
         const delta = evt.text;
@@ -210,10 +216,11 @@ function handleChat(req, res) {
         return;
       }
       if (stream) {
-        // result.result is authoritative; emit a correction delta if the
-        // forwarded slices diverged (e.g. future cursor-agent format change).
-        const authoritative = (result && result.result) || acc.content;
-        if (authoritative && authoritative !== acc.content) {
+        // Only emit a correction when the forwarded slices actually lost text
+        // (accumulated content is not a substring of the authoritative result);
+        // otherwise a corrective full-text delta would itself duplicate output.
+        const authoritative = (result && result.result) || '';
+        if (authoritative && !authoritative.includes(acc.content)) {
           sse(res, { object: 'chat.completion.chunk', model: payload.model, choices: [{ index: 0, delta: { content: authoritative }, finish_reason: null }] });
         }
         sse(res, { object: 'chat.completion.chunk', model: payload.model, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage });
