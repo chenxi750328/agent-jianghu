@@ -105,3 +105,6 @@
   - 固化：cursor-agent.sh 自动探测代理（172.28.16.1:7890 优先）；cursor-bridge/cursor-sdk systemd 已加代理 Environment
   - grok/composer/kimi/glm 直连/代理都可用（额度内）
 - **SDK 网关（45202）**：代理后日志确认 EnvHttpProxyAgent 生效；claude 仍报泛化 agent run error（SDK 不透传底层错误，细节在 Cursor dashboard）
+- **cursor-sdk provider 扩充（2026-09-02）**：20 模型 = grok 7 + composer 2 + **claude 组 5**（opus-5/opus-5-max/sonnet-5/sonnet-5-max/fable-5）+ **gpt 组 4**（5.6/5.6-sol/5.6-sol-max/5.6-luna）+ **gemini 组 2**（3.7-flash/3.7-flash-medium）+ auto
+  - id 用 SDK 网关命名（≠ CLI 的 thinking-high 命名）；已校验全部在 45202 目录
+  - 额度：claude/gpt/gemini 本月 Ultra 额度用完（9/8/2026 重置），9/8 前调用报 usage limit
