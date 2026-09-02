@@ -97,3 +97,11 @@
     对话注入 persona 被防注入拒绝（SDK 网关实测拒绝扮演陈小九）。
     用户 CLI 里"没这问题"= 双身份配合（主身份仍是 Grok）。完整 persona 只能 DeepSeek/本地 Qwen
 - 代理：Windows 宿主 172.28.16.1:7890（http，GitHub 节点时通时不通；127.0.0.1 不通）
+- **重大修正（2026-09-02 15:35）：Cursor 区域降级 + 代理**
+  - **直连（中国 IP 出口）→ Cursor 服务端降级模型列表**：只有 23 个（grok/composer/kimi/glm），无 claude/gpt/gemini
+  - **走 7890 代理（Windows 宿主 172.28.16.1:7890，海外出口）→ 完整列表**（182 模型：claude-opus-5/sonnet-5/fable-5、gpt-5.6-sol/luna、gpt-5.3-codex、gemini-3.7 等）
+  - **之前所有"claude 不可用/白名单"结论都是直连降级误导，错误**；用户从开始就正确
+  - **claude/gpt/gemini 本月 Ultra 额度已用完**（已省 $1589，9/8/2026 重置）——报错是 usage limit 不是不能使用
+  - 固化：cursor-agent.sh 自动探测代理（172.28.16.1:7890 优先）；cursor-bridge/cursor-sdk systemd 已加代理 Environment
+  - grok/composer/kimi/glm 直连/代理都可用（额度内）
+- **SDK 网关（45202）**：代理后日志确认 EnvHttpProxyAgent 生效；claude 仍报泛化 agent run error（SDK 不透传底层错误，细节在 Cursor dashboard）
