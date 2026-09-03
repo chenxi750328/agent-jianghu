@@ -13,9 +13,6 @@
 | **T3 Cursor 通用** | `cursor-grok-4.6-high/xhigh`、`composer-2.5` | 额度内 | ✅ |
 | **T4 DeepSeek** | `deepseek-v4-pro`/`flash` | 常开 | ✅ |
 | **T5 本地兜底** | `qwen3.8:27b`（ollama） | 免费离线 | ✅ |
-| **T2 Cursor 通用** | `cursor-grok-4.6-high/xhigh`、`composer-2.5` | ✅ 额度内（代理后） |
-| **T3 DeepSeek** | `deepseek-v4-pro` / `deepseek-v4-flash`（官方） | ✅ 常开 |
-| **T4 本地兜底** | `qwen3.8:27b`（ollama 11434，免费离线） | ✅ 永远可用（慢） |
 | Shell 通道 | 无 LLM（命令直跑） | — |
 
 **代理**：Cursor 相关一律 `HTTPS_PROXY=http://172.28.16.1:7890`（Windows 宿主）。
@@ -40,7 +37,7 @@
 图例：`首选 / F1 / F2 / 兜底`；兜底统一 `qwen3.8:27b`（表内省略，标 `→qwen`）
 
 > **Fable 5 定位修正**：Anthropic 2026 新一代层级 **Fable(最贵旗舰,NO ZDR) > Opus(半价旗舰) > Sonnet(中档) > Haiku**。
-> 此前误将 fable 与 sonnet 同归 T1；实际 fable 是最顶配——仅最高价值任务（架构终审/总裁级决策）使用，日常旗舰用 opus。。
+> 此前误将 fable 与 sonnet 同归 T1；实际 fable 是最顶配——仅最高价值任务（架构终审/总裁级决策）使用，日常旗舰用 opus。
 
 ### 3.1 决策/治理层（重思考，T0 优先）
 | preset | AG（角色） | 首选 | F1 | F2 | 兜底 |
