@@ -124,3 +124,18 @@
   - 用户决策：本轮只要映射文档；cursor-provider 跨通道 fallback（cursor→ollama）待下轮
 - **Fable 5 档位修正（2026-09-02）**：Claude 2026 层级 = **Fable(最贵旗舰,Mythos 级,Opus 2 倍价,NO ZDR) > Opus(半价旗舰) > Sonnet(中档) > Haiku**。
   曾误标 fable=T1(与 sonnet 同档)；实际 T0 顶配，仅最高价值任务用
+- **OLLAMA KV 量化修复（2026-09-03）**：OLLAMA_KV_CACHE_TYPE 从未配置 → llama-server 默认 f16 KV
+  （128K≈16GB 内存贴顶致慢）。已在 ollama.service 加 Environment=OLLAMA_KV_CACHE_TYPE=q8_0 并重启。
+  验证：llama-server 现带 --cache-type-k/v q8_0；GPU 66%→84%。预设里"KV 量化已启用"此前是假象。
+- **KV 量化丢失回溯（2026-09-03 完成）**：性能测试确曾做过（QWEN 陈小九 memory：
+  64K→71 t/s、128K→24 t/s、256K→19 t/s、prefill~1K t/s，q8_0 下实测）。配置原在
+  ollama.service.d/30-kv-cache-q8.conf（drop-in），**09-02 10:02 drop-in 目录被改、文件丢失**
+  → KV 回 f16 → 128K 慢/卡。已双保险修复：主 unit ollama.service + 重建 drop-in 30-kv-cache-q8.conf
+- **三平台 qwen 16/32/64K 加全（2026-09-03）**：ollama 创建 qwen3.8:27b-16k/-32k 变体（Modelfile 方式
+  num_ctx；64k/128k/256k 已有）。三平台 ollama provider 列表更新：
+  - DP Harness settings.yaml：ollama 8 模型（27b 默认→64k 推荐→128k→256k→16k→32k→14b→8b，按优先级排）
+  - provider 顺序调整：cursor-sdk→ollama→cursor-bridge→cursor；cursor-sdk models 按常用优先排
+  - HERMES config.yaml：ollama-local 8 条目（含显式 16k/32k/256k）
+  - OpenClaw openclaw.json：ollama-local 新增 27b-16k/-32k/-256k（27b/-64k/-128k 原有）
+  - 备份：settings.yaml.bak-*、config.yaml.bak-*、openclaw.json.bak-*
+  - 注：OpenClaw 列表有 qwen3.6:27b/qwen3:32b/qwen3-coder 等 ollama 本地不存在的遗留条目（未动）
