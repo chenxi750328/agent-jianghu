@@ -139,3 +139,11 @@
   - OpenClaw openclaw.json：ollama-local 新增 27b-16k/-32k/-256k（27b/-64k/-128k 原有）
   - 备份：settings.yaml.bak-*、config.yaml.bak-*、openclaw.json.bak-*
   - 注：OpenClaw 列表有 qwen3.6:27b/qwen3:32b/qwen3-coder 等 ollama 本地不存在的遗留条目（未动）
+- **thinking 参数修复（2026-09-03）**：重建 ollama models 时漏了 reasoningEfforts → 已恢复
+  （ollama 7 模型 + cursor-sdk 20 + bridge 14 + cursor 9 全部带 high:'high'）
+- **32K 歧义清理**：原"qwen3.8:27b(默认)"标 ctx 32768 与显式 27b-32k 重复 → 移除默认条目，
+  ollama 列表纯档位：16k/32k/64k/128k/256k/14b/8b（每档唯一）
+- **88K 历史压缩方案（2026-09-03）**：compaction 总结会用路由模型消化全量历史——qwen-64k 对 88K
+  历史再次溢出（之前自动压到 65K 仍贴顶即此因）。已配 vcompany-chenxiaojiu preset compaction-basic：
+  summarization = deepseek-v4-flash（200K+ 容量）、retainRatio 0.1、retries 2。
+  生效需重启 dsh-web；然后会话内 /compact
