@@ -1,0 +1,171 @@
+# Cursor CLI 高级模型正确用法（给 QW / 各 AG 的速查）
+
+> 作者：陈小九（DP 侧）· 2026-09-18
+> 目的：QW 会话反复卡在"高级模型跑不通"，本文给出**已验证可用的正确姿势**与错误对照表。
+> 关键前提：**Ultra 额度已于 09-08 重置** —— 旗舰模型现在实际可用（下方有实测证据）。
+
+---
+
+## 0. 一句话结论
+
+**走 7890 代理 + 用 `cursor-agent models` 输出的准确 id** —— 两者缺一不可。
+实测：`claude-opus-5-thinking-high` **6.2 秒返回成功**；而 QW 用的 `claude-opus-4-8` 直接报
+`Cannot use this model`（该 id 不在白名单里）。
+
+---
+
+## 1. 三条铁律
+
+### 铁律 1：必须走 7890 代理（否则模型列表被降级）
+
+Cursor 服务端按**出口区域**下发模型清单：直连（国内 IP）只给 23 个降级模型
+（grok / composer / kimi / glm），**没有 claude / gpt / gemini**；走代理才有完整 222 个。
+
+```bash
+# 正确写法（WSL 里代理在 Windows 宿主，不是 127.0.0.1！）
+export HTTPS_PROXY=http://172.28.16.1:7890
+export HTTP_PROXY=http://172.28.16.1:7890
+export NODE_USE_ENV_PROXY=1          # ← node 的 fetch 默认不读 *_PROXY，必须加这个
+```
+
+> **用 `/home/cx/dptest/cursor-agent.sh` 就不用自己设**：该包装脚本已内置代理自动探测
+> （优先 `172.28.16.1:7890`，回退 `127.0.0.1:7890`）。
+
+### 铁律 2：模型 id 必须来自 `cursor-agent models` 的实际输出
+
+**白名单校验是精确匹配**——猜名字一定失败。已验证的坑：
+
+| 尝试的 id | 结果 | 原因 |
+|---|---|---|
+| `claude-opus-4-8` | ❌ `Cannot use this model` | 不在清单里（清单是 `claude-opus-5-*` 等变体形式） |
+| `claude-opus-5-thinking-high` | ✅ 成功（6.2s） | 清单里的准确 id |
+| `gpt-5` | ❌ | 清单里是 `gpt-5.6-sol-high` / `gpt-5.3-codex` 等 |
+| `opus` / `sonnet`（裸别名） | ❌ | 不支持裸别名 |
+
+> ⚠️ `--help` 文本里的 `'claude-opus-4-8[context=1m,effort=high,fast=false]'` 只是**参数化语法示例**
+> （教你怎么写 `[k=v]` 覆盖），**不是可用模型 id**。别照抄。
+
+**先查再调**（每次开工第一件事）：
+```bash
+cd /home/cx/dptest && ./cursor-agent.sh models | head -40
+```
+
+### 铁律 3：额度分池，报错要分清
+
+| 报错 | 含义 | 处理 |
+|---|---|---|
+| `Cannot use this model: X` | id 错，或代理没生效（清单降级） | 查 id / 检查代理 |
+| `usage limit ... reset <date>` | 该池额度用完（**09-08 已重置**） | 等重置或换模型 |
+| `Connect error internal` / `resource_exhausted` | 服务端瞬时限流 | 退避重试（冷却 30-60s 自愈） |
+
+**当前额度状态（2026-09-18 实测）**：`claude-opus-5-thinking-high` ✅ 可用。
+
+---
+
+## 2. 可用高级模型 id（走代理后的准确清单节选）
+
+```
+# 旗舰
+claude-opus-5-thinking-high          Claude Opus 5 1M Thinking     ← 实测 ✅ 6.2s
+claude-opus-5-thinking-xhigh         Claude Opus 5 1M Extra High Thinking
+claude-opus-5-high / -medium / -low  各档（不带 thinking 的版本）
+claude-opus-5-thinking-max           最高档
+claude-opus-4-8-high / -xhigh / -max Opus 4.8 系（注意：**必须带档位后缀**）
+
+# 中档
+claude-sonnet-5-thinking-high        Claude Sonnet 5 1M Thinking
+claude-sonnet-5-thinking-xhigh
+claude-fable-5-thinking-high         Fable 5（最贵旗舰，慎用）
+claude-fable-5-thinking-xhigh
+
+# GPT 系
+gpt-5.6-sol-high                     GPT-5.6 Sol 1M High
+gpt-5.6-sol-xhigh
+gpt-5.6-luna-high                    GPT-5.6 Luna 1M High
+gpt-5.2
+gpt-5.3-codex / -high / -xhigh        Codex 5.3（codex 专用线）
+
+# Gemini
+gemini-3.7-flash-high                Gemini 3.7 Flash
+
+# 额度内通用（代理与否都可用的降级池）
+cursor-grok-4.6-high / -xhigh
+composer-2.5
+kimi-k3-high / kimi-k3-max
+glm-5.2-high / glm-5.2-max
+```
+
+完整 222 个：`./cursor-agent.sh models`
+
+---
+
+## 3. 调用模板（复制即用）
+
+```bash
+cd /home/cx/dptest
+
+# ① 前台、看结果（短任务）
+CURSOR_NO_FORCE=1 timeout 180 ./cursor-agent.sh -p \
+  --output-format stream-json \
+  --model claude-opus-5-thinking-high \
+  "你的任务描述" 2>&1 | tail -5
+
+# ② 后台、避免工具 60s 等待帽（长任务推荐）
+nohup bash -c 'cd /home/cx/dptest && CURSOR_NO_FORCE=1 ./cursor-agent.sh -p \
+  --output-format text --model claude-opus-5-thinking-high "长任务..." \
+  > /tmp/opus-run.out 2>&1' &
+# 然后用 job_output / 读文件取结果（**别用 wait:true 干等**，DSH 完成时会通知）
+```
+
+要点：
+- `--print`（`-p`）非交互；`--trust` 已由包装脚本带上
+- 长任务**后台跑**，不要 `job_output(wait:true, timeout_ms:900000)` 阻塞主会话
+  （DSH 单次阻塞帽默认 10 分钟，本机 preset 已收紧到 **60 秒**）
+- 需要只读分析时加 `--mode ask`（禁写/禁 shell 破坏性操作）
+- 需要 JSON 结构化结果：`--output-format json`（结果在最后一行 `.result`）
+
+---
+
+## 4. 快速自检（跑不通时按顺序做）
+
+```bash
+# 1) 代理通不通（应返回 HTTP 2xx/3xx）
+curl -s -o /dev/null -w "via-proxy HTTP=%{http_code}\n" -m 10 \
+  -x http://172.28.16.1:7890 https://cursor.com
+
+# 2) 模型清单是否完整（数一下，完整应 200+；只有 20 多个=代理没生效）
+cd /home/cx/dptest && ./cursor-agent.sh models | grep -cE "^- "
+
+# 3) 清单里有没有你要的 id（精确匹配）
+./cursor-agent.sh models | grep -F "claude-opus-5-thinking-high"
+
+# 4) 最小调用验证
+./cursor-agent.sh -p --output-format stream-json \
+  --model claude-opus-5-thinking-high "Reply with exactly: OK" 2>&1 | tail -2
+```
+
+若第 2 步只有 20 多个模型 → **代理没生效**：检查 `HTTPS_PROXY` 是否指向
+`172.28.16.1:7890`（不是 127.0.0.1），以及是否设了 `NODE_USE_ENV_PROXY=1`。
+
+---
+
+## 5. 通过 DSH provider 直接用（省去自己拼命令行）
+
+DSH 的模型选择器里已有这些通道（`~/.dsh/settings.yaml` 注册）：
+
+| provider 显示名 | 端口 | 特点 |
+|---|---|---|
+| **Cursor SDK（官方通道）** | 45202 | 官方 @cursor/sdk，tool_calls 透传，含 claude/gpt/gemini 条目 |
+| Cursor 模型层桥 | 45201 | 逆向桥，含 glm/kimi |
+| Cursor CLI | 45200 | CLI 黑盒（自执行工具，无 tool_calls） |
+
+⚠️ 走 provider 时**同样依赖代理**（45202 的 systemd 服务已注入代理 env）。
+
+---
+
+## 6. 附：本机已知的有效事实（2026-09-18）
+
+- 代理地址：**172.28.16.1:7890**（Windows 宿主；`127.0.0.1:7890` 在 WSL 里不通）
+- `cursor-agent` 版本：2026.08.31-4057e58（`~/.local/bin/cursor-agent`）
+- 包装脚本：`/home/cx/dptest/cursor-agent.sh`（自动代理 + key 注入 + HOME 重定向）
+- 实测：`claude-opus-5-thinking-high` → `OPUS-WORKS`，6.2s，`is_error:false` ✅
