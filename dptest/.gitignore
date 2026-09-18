@@ -13,3 +13,9 @@ vcompany-ref/
 # 运行时产物
 *.log
 node_modules/
+
+# 看板运行时数据（趋势快照）
+.sessboard/
+
+__pycache__/
+*.pyc
