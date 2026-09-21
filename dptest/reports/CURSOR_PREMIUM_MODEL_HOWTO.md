@@ -169,3 +169,42 @@ DSH 的模型选择器里已有这些通道（`~/.dsh/settings.yaml` 注册）�
 - `cursor-agent` 版本：2026.08.31-4057e58（`~/.local/bin/cursor-agent`）
 - 包装脚本：`/home/cx/dptest/cursor-agent.sh`（自动代理 + key 注入 + HOME 重定向）
 - 实测：`claude-opus-5-thinking-high` → `OPUS-WORKS`，6.2s，`is_error:false` ✅
+
+
+---
+
+## 7. 凭据与登录：别折腾 login（QW 曾在此绕了三轮）
+
+### 7.1 三套凭据并存（这是困惑的源头）
+
+| 通道 | 位置 | 内容 | 谁在用 |
+|---|---|---|---|
+| **包装脚本** | `/home/cx/dptest/.cursorcfg/cursor/auth.json` | accessToken + refreshToken + **apiKey** | `./cursor-agent.sh`（内部把 `XDG_CONFIG_HOME` 重定向到工作区内） |
+| **真实 HOME** | `/home/cx/.config/cursor/auth.json` | accessToken + refreshToken | **直接调** `cursor-agent`（不经过包装脚本）时 |
+| **API key（本地池）** | `/home/cx/dptest/.cursor-api-key` | `crsr_...` | 本地池通道（只有 grok/composer/kimi/glm/cursor-small） |
+
+账号：`chenxi0328@gmail.com`（Ultra）｜`cursor-agent status` → `✓ Logged in`
+
+### 7.2 为什么"看起来像 token 过期"
+
+**直连（不走 7890 代理）时**，`cursor-agent models` 会报：
+```
+Authentication failed: your Cursor credentials or API key are invalid or expired
+```
+→ 极易误判为"token 过期"，于是去重新 login（QW 就绕了 19→19b→19c 三轮）。
+
+**真相**：那是**直连被区域限制**的表现，不是 token 过期。
+- ✅ 正确做法：**设代理 + `NODE_USE_ENV_PROXY=1`** → 同一把 token 立刻正常（实测：`claude-opus-5-thinking-high` 走代理 6.2s / 26s 成功）
+- ❌ 反模式：看到 "invalid or expired" 就去 `cursor-agent login` / 翻 auth 存储 —— 会白折腾，还可能把两套 auth.json 搞乱
+
+### 7.3 判断顺序（跑不通时）
+
+```
+1) 代理设了吗？（HTTPS_PROXY=http://172.28.16.1:7890 + NODE_USE_ENV_PROXY=1）
+   └ 没设 → 先设，别动登录
+2) ./cursor-agent.sh models | grep -cE "^- "   → 200+ 说明代理生效；20+ 说明没生效
+3) 模型 id 是否精确命中清单？（§1 铁律 2）
+4) 三步都对还失败 → 才是真异常：查 status / 退避重试（§1 铁律 3）
+```
+
+**一句话**：`invalid or expired` ≠ 该重新登录，**先怀疑代理**。
