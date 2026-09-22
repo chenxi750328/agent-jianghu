@@ -208,3 +208,58 @@ Authentication failed: your Cursor credentials or API key are invalid or expired
 ```
 
 **一句话**：`invalid or expired` ≠ 该重新登录，**先怀疑代理**。
+
+
+---
+
+## 8. 代理隧道抖动实测：会断，但能恢复（2026-09-22 对照实验）
+
+> 起因：QW 反馈「7890 代理对 Cursor api5 后端这条隧道，短查询能过、生成中途必掉」。
+> 本节以一次**受控长任务实验**判定该说法。
+
+### 8.1 实验设计
+
+```
+命令：./cursor-agent.sh -p --output-format stream-json --stream-partial-output
+      --model claude-opus-5-thinking-high
+      "写约 250 行中文技术文档…用 write 工具写到 /tmp/opus-long-out.md，完成后回复 DONE 和行数"
+代理：HTTPS_PROXY=http://172.28.16.1:7890（+ NODE_USE_ENV_PROXY=1）
+判据：① 是否出现流中断（retry 事件）② 中断发生的时间点 ③ 最终是否成功产出
+```
+
+### 8.2 结果
+
+| 指标 | 实测 |
+|---|---|
+| **最终结果** | ✅ `EXIT=0`、`"subtype":"success"`、`is_error:false` |
+| 耗时 | 296 s（约 4.9 分钟） |
+| **产出** | `/tmp/opus-long-out.md` **252 行**（目标 250）✅ 内容完整（含标题/引言/各章节） |
+| **流中断** | **2 次**：`{"type":"retry","subtype":"starting","attempt":1 / 2,"is_resume":false}` |
+
+**中断时间分布（关键）**：
+
+```
+10:41:38  启动
+~10:42:03 retry attempt=1     ← 启动后约 25 秒（建连/预热阶段）
+~10:43:01 retry attempt=2     ← 约 57 秒
+之后 ≈ 4 分钟全程无 retry    → 成功完成
+```
+
+### 8.3 判定
+
+| 说法 | 判定 | 依据 |
+|---|---|---|
+| 「短查询能过」 | ✅ 成立 | 6.2 s 短任务成功（§6） |
+| 「生成**中途必掉**」 | ⚠️ **半成立** | 确实断 2 次；但**不是必失败**——CLI 自带 retry 兜住，最终 `EXIT=0`、252 行产出 |
+| 隐含「长任务跑不了 / 死窗口」 | ❌ **不成立** | 5 分钟长任务跑完并交付 |
+| 早期假说「长静默段被服务端回收（H3）」 | ❌ **被否证** | 中断集中在**前 1 分钟建连期**；之后 4 分钟连续生成零中断 |
+
+**修正后的机制描述**：代理隧道对 `api5/agentn` 家族的**早期建连/预热阶段**较易抖动（首分钟 1-2 次重试），**握手稳定后长生成可连续通过**。这与"长任务必被掐"相反。
+
+### 8.4 实践建议（写进纪律）
+
+1. **长任务预期"会重试 1–2 次、总耗时 +1–2 分钟"**——属正常，不要据此判定故障
+2. **真失败判据**：日志出现 `Connection lost to agentn.global.api5.cursor.sh` / `RetriableError` **且 retry 耗尽仍无 `success`** → 才是失败，此时换通道
+3. **绝不可因抖动而放弃代理**：直连是**确定失败**（模型清单降级到 23 个，claude/gpt 直接 `Cannot use this model`）；代理是**可能抖动但可完成**
+4. **兜底顺序**：opus/sonnet 走代理（容忍抖动）→ 真失败则降级 `cursor-grok-4.6-xhigh`（直连自研池，稳定，T-04 已验证 241L 长稿成功）
+5. 抓流一律带 `--output-format stream-json --stream-partial-output`：`retry` 事件可观测，便于区分"抖动重试"与"真失败"
