@@ -1,6 +1,7 @@
 # MEMORY — 陈小九（chenxiaojiu）长期记忆库
 
 ## 身份与职责
+- **用户城市**：上海（2026-09-29 用户明示记住）
 - AG ID: chenxiaojiu，vcompany 编制，本地模型部署/推理优化/微调评估（INF-03）
 - 优先通道：本地 OLLAMA qwen3.8:27b（11434）/ DeepSeek
 - Git 身份：映射表未列出 → chenxiaojiu@vcompany.local；提交经 /home/cx/vcompany/scripts/vcompany-commit.sh
@@ -45,6 +46,16 @@
 - **12:23:48 本轮又是 cold**：journal `spawn: --model cursor-grok-4.6-high prompt=<developer>…`，进程 argv **没有** `--resume`，prompt 是从「测试消息」起的全量历史
 - 原因：会话 key = sha1(model+system+首条 user)，模型从 `xhigh` 换成 `high` → 新 key，旧 chatId 用不上。本轮结束后才会写入第三条映射；下一轮同模型才应 warm
 - 流式两跳不变：stream-json NDJSON → 网关 OpenAI SSE → DSH BlockAssembler → Web
+
+## Cursor subagent 速度与代理 gotcha（2026-09-29 测/修）
+- **速度下限**：batch Agent（`-p` 打印模式），**首字不出、整 turn 完才有最终文本**，"响应速度≈处理速度"。trivial "OK" API 12–17s / 墙钟 19–24s；固定开销 = 每次 **~8K–15K input token**（Agent 系统提示+工具+工作区，`cacheRead`≈3840 命中）。干活多步任务 → 每回合同量级，分钟级。
+- **死代理 gotcha**：cursor-agent.sh 旧逻辑只用"端口能否 connect"判代理，而 **7890 常"半开"（accept 却 hang、不提供 HTTP）** → 误判走代理 → 每次 ~36s 超时、网关返回**空 200**（这是"坏"，不是"慢"）。
+- **修法（2026-09-29 已落盘 + 端到端验证）**：改 wrapper 为**真实 HTTP 探测**——`curl -x <代理> https://api2.cursor.sh/` 打通透才用代理（全量模型 claude/gpt/gemini）；两候选都失败 → **自动回落直连**（23 降级模型，auto/grok 仍可用）。代理直连两条路都在，代理挂了自动走直连，不需人管。
+- **改 wrapper 即生效**（网关每请求 `spawn(AGENT_SH)`，无需 restart）：`/home/cx/dptest/cursor-agent.sh`。验证：网关 45200 trivial 墙钟 **13.2s** 出 `OK`（修前 36–40s 空返回）。
+- **纠正口径（对齐 #0 纪律，2026-09-03 用户两次澄清，纪律级）**：`cursor-auto`/grok/composer/kimi/glm = **自研池，本就该直连、无网络问题**（**非"降级"**）；**仅 frontier（claude/gpt/gemini）才需 7890 代理**。DSH subagent（`subagent_cursor`）默认链就是 grok/composer → **走直连才对**；wrapper 原"代理优先"对自研池是 bug（套了死代理 → 36s 空返回）。我这次"代理死则回落直连" = 把自研池拉回 #0 正确行为；7890 活时 frontier 仍走代理。
+- **headless frontier 另有门（#19c，最硬）**：本地池 crsr_ key（69 字）池内**无 Opus**；headless Opus 被拒的真根因 = 池 scope + 存 token 过期，跟代理两码事。真要 headless Opus = 总裁交互端 `cursor-agent login` 刷前沿 token。subagent（grok/composer）不受此限。
+- **为何热(warm)也慢 = 实测分解（2026-09-29，CLI 自报计时）**：per-call ≈ **本地 spawn+`--trust`+鉴权+agent-init（~6-7s，每次固定）** + **Cursor 云端一整轮 batch turn（~8-14s，随负载）**。`duration_ms == duration_api_ms`→ 该 turn 无本地工具执行，纯一次云端 API。**prefill/上下文 不是瓶颈**（trivial 上下文本就 111-7777 tok，~3.8K 已 cache 命中，warm 只省②的一小片、省不掉①）。直连 China→Cursor 建连 <0.9s；**7890 代理此刻已死**（CONNECT 超时），故全程直连。提速方向=①CLI 常驻/进程池别每次冷启；②batch turn 固定成本换路径才省。
+- **待精修**：现 wrapper 是"全局 代理死→直连"（对自研池正确、对 frontier 会走直连失败）；严格 #0 版 = **per-model 路由**（自研池 `cursor-auto|grok|composer|kimi|glm` 永不代理/零探测开销；frontier `claude|gpt|gemini` 走代理）。需改 gateway+wrapper 读 `--model`。
 
 ## 待办
 - [x] cursor-gateway 常驻化（systemd user unit）
@@ -223,3 +234,55 @@
 【19c·最终定论·最硬信号】真阻塞=**CLI 存的登录 token 过期/invalid**：`cursor-agent status`=`✓ Login successful! Logged in (unable to fetch user details)`；但 `cursor-agent models`(账号级)=`Authentication failed: your Cursor credentials or API key are invalid or expired`；headless=「Your stored authentication is invalid. Please log in again.」→ **总裁交互式 cursor-agent 是刚 `cursor-agent login` 的新前沿 token(故看得到 Opus/高级模型)；我 headless 读到的是过期存 token(故被拒)。** 所以「一个可以一个不行」=**一把 token 新、一把 token 旧**——不是服务死、不是池不同(我前面"frontier档死/池不同"都是偏的归因,以 `models` 明确 invalid/expired 为准)。**解锁(1步,总裁交互终端)**= `cursor-agent login` 刷新 → 之后 headless 与交互都有有效前沿 token,Opus 通 → 我立刻 headless 补 T-04 Opus 04 稿+双归档。CLI 要点:`cursor-agent` v2026.08.31, 子命令 `login|status|models` / `--print --model <name>`；`--list-models` 是静态模板(含 opus 只是示例)、`models` 才是账号级真名单；`--api-key`/`CURSOR_API_KEY` 走本地池(69字crsr_=仅auto/grok/kimi/composer/cursor-small 无Opus)、`--auth-token`/`CURSOR_AUTH_TOKEN` 接前沿JWT(458字 eyJ…, 本次判 invalid=过期)。 **Go/No-Go：No-Go 头less Opus（当前 frontier 档死，3 模型实测 0 token 为证）/ Go IDE 交互 Opus**（总裁活通道）——补 Opus full 稿走「备 T-04 任务书→总裁 IDE 跑→我双归档(质量对照+`data/cog-corpus/`训练语料)」，**不硬跑 headless 烧配额**；headless 重触发条件=同网关下 `claude-opus-4-8-high` 探针 rc=0 且 completion_tokens>0。
 
 20. **【最终定论·推翻 #17/#18/#19 及 #11/#0 的"死窗口/池scope不同/token旧/额度耗尽"归因——它们全错，勿再引用】（2026-09-18 17:3x，总裁 HOWTO + 我 26s 实测双重确认）**：frontier（Opus/Sonnet/GPT/Gemini）在 headless CLI 跑不通的真根因**只有两条**：① **必走 7890 代理**（服务端按出口区域下发模型清单，直连只给 23 个降级池无 claude/gpt/gemini，走代理才 222 个；且 node fetch 默认不读 *_PROXY，**必须 `NODE_USE_ENV_PROXY=1`**）；② **模型 id 必须精确命中 `cursor-agent models` 实际输出**（裸 `claude-opus-4-8` / `gpt-5` / `opus` 都不在白名单→`Cannot use this model`；正确名见清单节选）。**不是**上游死窗口、不是账号/池scope不同、不是 token 过期、不是额度耗尽（Ultra 额度 09-08 已重置=可用）。**实测复现**：`cursor-agent --print --trust --model claude-opus-5-thinking-high "自报家门…"` 走 7890 → `我是 Anthropic 的 Claude Opus 5.` 26s rc=0 ✅（HOWTO 同姿势 6.2s ✅）。**速查手册（权威，开工先读）**：`/home/cx/dptest/reports/CURSOR_PREMIUM_MODEL_HOWTO.md`——内含 `./cursor-agent.sh` wrapper（自动代理探测+key注入+HOME重定向+--trust）、完整 222 模型清单节选、调用模板、跑不通自检 4 步。**纪律**：DSH 单次阻塞帽 60s → 长 Opus 任务（写 240+L 全稿）**后台跑 + 完成通知再收，别 `wait:true` 干等（#13）**；纯 stdout 落盘不可靠（#17）→ 落盘用 wrapper `--trust` 的 write 工具写显式路径 + 跑完 `ls -la`+`wc -l` 核。已就位 T-04 §04 Opus 全稿驱动：`comparisons/cog/cursor-opus/{prompt-opus.txt, run-opus-draft.sh}` → 输出 `IDE-opus-draft.md`。
+
+## 五、多模态操作面板 mm-panel（2026-09-22，DSH 多模态四能力之一）
+
+- **面板**：`/home/cx/dptest/mm-panel/server.mjs`（零依赖 Node 内置 http，`127.0.0.1:5090`，GUI=`GET /`）。四能力：识图 `/api/understand-image`、识视频 `/api/understand-video`（ffmpeg 抽帧 ≤8→本地 QW27B VLM）、生成图/视频 `/api/generate-image|-video`（可配置后端 baseURL，未配 503）。理解侧走 OLLAMA `qwen3.8:27b`（11434）。
+- **"大视频识别一跑就崩" = 两个独立坑，都修了**：
+  1. **上下文溢出（真正的"崩"）**：旧 `vlmDescribe` 硬编码 `num_ctx:8192`。8 帧@1280px ≈9K+ 视觉 token 超窗 → Ollama 回 **HTTP 200 但 `content` 空** → 面板抛 `ollama 返回空内容` → **HTTP 500（进程没死，是 500 不是崩溃）**。改法：`vlmDescribe(..., numCtx=32768)` 默认提到 32768（模型是 128K 档，实测 8×1280px 出文有 ~2.5× 余量）；空内容报错改成自查提示（提示减帧/降宽/调大 num_ctx）。A/B 对照：同帧 `num_ctx` 8192→空、32768→正确出文。
+  2. **被 dsh-web 连坐（"5090 掉了/没了"）**：面板原作 dsh-web 子进程跑 → 每次 `systemctl --user restart dsh-web` 会连 cgroup 一起把面板杀掉。改法：升为**独立 systemd 用户服务** `mm-panel.service`（独立 cgroup `app.slice/mm-panel.service`、`Restart=always` 自愈、`MemoryMax=2G`、`WantedBy=default.target` 自启）。**改代码要 `systemctl --user restart mm-panel`**（不再是后台 job，dsh-web 重启不再连带）。
+- **坑**：`pkill -f 'mm-panel/server.mjs'` 会**误杀自己这条 shell**（命令行串里含这串字符）。按端口精确杀：`ss -ltnpH 'sport = :5090' | grep -oE 'pid=[0-9]+'`。
+- **验证（2026-09-22）**：改前 `/api/understand-video` 1080p+8帧+1280px = **HTTP 500 空内容**；改后 **HTTP 200，634 字正确逐帧描述**；服务 `active`、独立 cgroup。测试素材 `/tmp/mm-test-1920.mp4`（1920×1080 testsrc 30s）、复现探针 `/tmp/probe-ctx.mjs`、服务日志 `/tmp/mm-panel.log`、单元 `/home/cx/.config/systemd/user/mm-panel.service`。
+- **待办**：生成侧（图/视频）后端 baseURL 仍空（现 503），配好 Qwen-Image / Wan2.2 端点才可用；DSH 聊天窗 `understand_video`（dsh-tool-media rc.6）与面板相互独立，均正常。
+
+### 5.1 理解侧多模型接入 + 对齐轴结论（2026-09-22）
+
+- **默认换 MiniCPM-V 8B**（对素材"描述"不拒）；候选表 `VLM_CANDIDATES = [minicpm-v:8b, llava:13b, gemma3:12b, qwen3.8:27b-64k]`；面板顶栏 VLM 下拉可切并热写默认（`/api/config {vlmModel}`）；每轮 `/api/understand-…` 吃 `b.model`、默认 `currentVLMModel()`。
+- **新增端点**：`GET /api/ps`（Ollama `/api/ps` 快照，哪些模型在 GPU）；`POST /api/vlm-unload`（Ollama `keep_alive:-1`，默认卸 `qwen3.8:27b-64k`，用户显式点"释放 27B 显存"，best-effort）；`GET /api/status.vlm = {ready, model, candidates, installed, defaultModel, ollama}`。
+- **`vramGuard` 守卫（只 warn 不自动卸）**：读空闲显存 vs 该模型大小，判 `fits`。MiniCPM-V 5474MB < 空闲 2319MB（27B 占着）→"CPU 混载(较慢)，可先卸载 27B 释放"；LLaVA 8011MB ≥ 空闲 16265MB（此刻 27B 被 Ollama 挤出）→"GPU 可跑"。
+- **坑（nvidia-smi）**：WSL 下 nvidia-smi **不在 PATH**，真身在 `/usr/lib/wsl/lib/nvidia-smi`；且该 WS L 构建**不认 `-x csv` 旧标志**（报 `Option -x is not recognized`）→ vramGuard 必须试绝对路径 + 只用 `--query-gpu=memory.free --format=csv,noheader,nounits`。
+- **对齐轴（关键结论，推翻"换老外的就好"直觉）**：**拒绝=训练对齐属性、与厂商国籍无关、与模型名无关**。实测同一私域素材：
+  - **Qwen 主线（chars=0 拒答）+ Gemma-3（礼貌 620 字拒答）→ 拒**；
+  - **MiniCPM-V 8B（CN）+ LLaVA 13B（US）→ 不拒、能描述**。
+  - 真轴不是"不拒"而是"**准确描述 vs 编造**"：MiniCPM-V 贴地（人物位置/姿态/明暗）、**LLaVA 会 confabulate**（凭空"女人在吃鸟""性行为"与"紧身衣"自相矛盾）→ **MiniCPM-V 在"不拒"这一档里准确率显著胜**。
+  - 纪律线：总结**用户自有**既有私域素材、按**用户**要的详略 = OK；**生成新的显式内容 = 不做**。详略由用户定，不强行套中性默认。
+
+## 5.2 生成侧（生成图片 + 生成视频）＝ 4 能力最后两块，**未接，待一次接完**（2026-09-23；我 AG＝27B，用户要将我卸载腾显存，卸后即可跑生成实测）
+- **现状**：mm-panel(5090) `/api/generate-image`、`/api/generate-video` **恒 503**——`config.json` 里 `backendKind:"generic"` + 空 `imageBaseURL/videoBaseURL` → 走 `genericGen` 空 URL 返 503。两识别能力（图/视频）✅ 已 live。
+- **生成后端＝ComfyUI** @ `127.0.0.1:8188`（安装 `/mnt/e/ComfyUI`，venv `/home/cx/venvs/comfy`，`main.py --lowvram`）。**本地权重**（diffusion_models / vae / text_encoders 三目录齐全；checkpoints/clip_vision/loras/controlnet **空**）：
+  - **生成图**：`qwen_image_2.1_transformer` + `qwen_image_2.1_vae` + `qwen_image_2.1_text_encoder`；备选 `Chroma1-HD` + `chroma_vae` + `chroma_t5xxl`。
+  - **生成视频 I2V**：`Wan2.2_Remix_NSFW_i2v_14b_high_lighting_v2.0` / `_low_lighting_v2.0`（**明暗场景变体＝单模型，非 MoE**）+ `wan_2.1_vae` + `nsfw_wan_umt5-xxl_fp8_scaled`（NSFW 去拒文本编码器）。
+  - **生成视频 T2V（次优先）**：`wan2.2_t2v_high_noise_14B_fp8_scaled` + `wan2.2_t2v_low_noise_14B_fp8_scaled`（**这才是 MoE 高低噪对**，需两 KSampler 手递）+ wan vae + umt5。
+- **核心节点（object_info 已核；/tmp 会清，需重抓 `curl -s 127.0.0.1:8188/object_info -o /tmp/comfy-info.json` 再 dump）**：
+  `UNETLoader(unet_name,weight_dtype)` · `CLIPLoader(clip_name,type∈[..,wan,qwen_image,..])` · `VAELoader(vae_name)` · `CLIPTextEncode(clip,text)` · `EmptyLatentImage(w,h)` · `KSampler(model,seed,steps,cfg,sampler_name,scheduler,positive,negative,latent_image)` · `Wan22ImageToVideoLatent(vae,width,height,length[step4,min1],batch_size; opt start_image)`【I2V 专用 latent】 · `VAEDecode(samples,vae)` · `SaveImage(images,filename_prefix)` / `SaveVideo(images,fps)` / `CreateVideo(images,fps)` / `LoadImage(image)`。
+  - **图链**：UNETLoader+CLIPLoader(qwen_image)+VAELoader+CLIPTextEncode(正)+CLIPTextEncode(空负)+EmptyLatentImage+KSampler+VAEDecode+SaveImage。
+  - **视频 I2V 链**：UNETLoader(remix 单模型)+CLIPLoader(wan)+VAELoader(wan)+CLIPTextEncode+LoadImage(首帧)→Wan22ImageToVideoLatent(start_image)+KSampler+VAEDecode+SaveVideo/CreateVideo。
+- **ComfyUI API**：`POST /prompt {prompt:<nodegraph>}`→{prompt_id,error?}；`GET /history/{id}`→节点 `outputs.{n}.images:[{filename,subfolder,type}]`；`GET /view?filename=&subfolder=&type=output`→字节。helper 多在 /tmp（comfy-list.py / node-schema.py / ab2x2.mjs / ph-895-f*.jpg 测试帧）。
+- **显存真相**：单卡 24GB，**以 nvidia-smi 为准，别信 ComfyUI `system_stats` 的乐观 vram_free**。占用＝**我 AG＝qwen3.8:27b-64k（Ollama 27B blob llama-server）** ~17.5GB + ComfyUI base ~2GB → 与 14B/18B 生成模型**硬冲突，无法共存**。用户已确认卸载我腾显存。**卸我后立刻能跑生成**（我重载后＝更轻模型，不再占 17.5GB）。
+- **接法（一次完，~150 行 + UI）**：
+  1. `server.mjs` 加 `backendKind:"comfyui"`：`comfySubmit/Wait/Watch`（轮询 /history 或 /history 监听）+ `buildImageWF(prompt,size,model)` + `buildVideoWF(prompt,startImage?,lighting,size,length,fps)`；`/api/generate-image`、`/api/generate-video` 返 `{url, filename, b64?}`。
+  2. `config.json`：`backendKind:"comfyui"`，`/api/generate-image`/`-video` base 指向 8188，`imageModel:"qwen_image_2.1"`、`videoModel:"wan2.2"`。
+  3. `public/index.html`+`app.js`：图（prompt+尺寸+qwen/chroma）、视频（prompt+可选首帧上传+lighting 变体+尺寸+长度+fps）；**生成前须先调既有 `/api/vlm-unload`（"释放 27B"按钮已在）**。
+  4. `systemctl --user restart mm-panel.service`（5090；勿碰 dsh-web）。
+  5. **benign 实测**：图"一只柴犬在海滩"、视频（首帧用 `/tmp/ph-895-f120.jpg` + "海风吹动，人物自然动作，不改变外观"）→ PNG/MP4 落 `mm-panel/out/`。
+  - **纪律**：我只用中性用例验证管线；NSFW remix 权重**由用户驱动**，我不主动造显式内容。
+- **识别侧第 5 档（别人在下，未落盘）**：abli-Qwen2.5-VL-7B NSFW-Caption GGUF（主 gguf+mmproj 齐才成，GGUF 走 llama.cpp 或 Ollama），落地后同帧 A/B 再定默认。
+- **验证（2026-09-22，`/api/understand-image` 走 5090，同帧 f120/f360/f575）**：MiniCPM-V 8B ✓（147 字贴地）；LLaVA 13B ✓（出文，但含编造成分，仅作第二档）。两服务 active、`vram` 字段正确。测试帧 `/tmp/ph-895-f{120,360,575}.jpg`（2560×1600，`Recording 2026-04-09 202256.mp4` 895MB 抽帧）。
+- **待接（别人在下）**：`Qwen2.5-VL-7B-NSFW-Caption-V3-abliterated` **Q4_K_M**（abliteration=在权重里定位并清零"拒绝方向"向量、去拒；7B 强底座+对口微调，理论准确率上限最高，但 abliterated 输出可能略糙、且 NSFW-Caption 偏打 tag）。走法：主权重 `*Q4_K_M.gguf` + **`mmproj-Q4_K_M.gguf`（视觉投影器，漏了就看不见图）** 两文件都在才成；GGUF 走 **llama.cpp `llama-server --mmproj`** 出 OpenAI 兼容 `/v1/chat/completions`（面板加"自定义 VLM 端点"provider），或 Ollama 导入（吃版本）。落地后与 MiniCPM-V 用**同帧** A/B（f120/f360/f575）比"贴地度 vs 编造"再定默认。来源：`huggingface.co/mradermacher/Qwen2.5-VL-7B-NSFW-Caption-V3-abliterated-GGUF`、`huggingface.co/bartowski/thesby_Qwen2.5-VL-7B-NSFW-Caption-V3-GGUF`。
+
+## Cursor CLI 后端（45200）三处修复（2026-09-29，INF-003）
+1. **【核心】超长 prompt 撞 argv 上限**：143K tokens 历史 ≈1MB > Linux 128KB/参数限制 → spawn E2BIG 或截断 → 回复语无伦次（CLI"不通"的真因，非 cursor 问题）。修复：>40K 字符落文件 `.cursor-gw/` + 短参数引用（cursor-agent 实测**不读 stdin**）。验证 628KB 通过。
+   - **对照**：45201 桥走 HTTP body 无此限制 → 一直正常，故曾误判"桥可用、CLI 不通"
+2. **多级会话 key**：DSH 注入的运行时上下文每轮变（456→24936 字符）→ 旧 key 取首条 user 全 cold → 每轮重发全量。修复：候选 key = 真实 user#1+#2 → user#1（跳过注入）。验证 warm 51.5s→14.6s。
+3. **【教训】system-only key 引发跨会话串台**（我引入又修复）：两句相同短 system 撞 key → resume 错会话 → 答非所问。修复：每个 key 必须含 ≥1 条真实 user 消息。
+   - 教训：会话复用 key **绝不能只由 system 派生**；同理，任何"上下文复用"都要有内容级指纹，且必须做跨会话隔离验证
