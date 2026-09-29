@@ -263,3 +263,71 @@ Authentication failed: your Cursor credentials or API key are invalid or expired
 3. **绝不可因抖动而放弃代理**：直连是**确定失败**（模型清单降级到 23 个，claude/gpt 直接 `Cannot use this model`）；代理是**可能抖动但可完成**
 4. **兜底顺序**：opus/sonnet 走代理（容忍抖动）→ 真失败则降级 `cursor-grok-4.6-xhigh`（直连自研池，稳定，T-04 已验证 241L 长稿成功）
 5. 抓流一律带 `--output-format stream-json --stream-partial-output`：`retry` 事件可观测，便于区分"抖动重试"与"真失败"
+
+
+---
+
+## 9. Cursor CLI 后端（45200）三处修复（2026-09-29）
+
+> 起因：实测发现「模型层桥（45201）可用，而 CLI 后端（45200）回复语无伦次」。
+> 定位后确认**不是 cursor CLI 本身的问题**，而是自写网关（cursor-gateway.js）的 3 个缺陷。
+
+### 9.1 【核心】超长 prompt 撞 Linux argv 上限 → 回复语无伦次
+
+```
+现象：CSR 会话（143K tokens 历史）回复重复、断裂、逻辑混乱
+实测：143K tokens → 渲染 ≈ 357K 字符 ≈ 1MB 文本
+      Linux 单参数上限 MAX_ARG_STRLEN = 128 KiB
+      → spawn 报 "Argument list too long"，或参数被截断 → cursor 收到残缺输入
+对照：45201 桥走 HTTP POST body（无 argv 限制）→ 一直正常 ✅
+```
+
+**修复**：prompt 超过 40K 字符时写入工作区文件，参数改为短句引用：
+```
+文件：<workspace>/.cursor-gw/p-<ts>-<rand>.txt（保留最近 20 个）
+参数："请先用 Read 工具完整读取文件 <path>（含完整任务与上下文），然后严格按其中要求执行"
+```
+（顺带实测：**cursor-agent 不读 stdin**——`echo x | cursor-agent -p "读stdin里的标记"` 回"未收到任何标准输入内容"，所以只能用文件方案。）
+
+**验证**：628KB（642,328 字符）prompt → `http:200`、49.4s、任务正确完成 ✅
+
+### 9.2 每轮 cold → warm 命中（会话 key 不匹配）
+
+```
+问题：DSH 每轮把「运行时上下文」当 user 消息注入（file policy / approval policy / 工具快照…），
+      文本每轮都变（实测 456 → 15,813 → 24,936 字符，hash 三种）
+      旧 key = sha1(model + system + 【首条 user】) → 首条常是这条注入 → 每轮变 → 全 cold
+      → 每轮重发全量历史（40-143K tokens）→ 单轮 2-4 分钟
+```
+
+**修复**：多级 key（最具体优先，逐级尝试；命中后把 chatId 登记到所有候选 key）：
+```
+候选1 = sha1(model + system + 真实user#1 + 真实user#2)
+候选2 = sha1(model + system + 真实user#1)
+"真实 user" = 非注入（长度 ≤1500 且不以 "Current runtime context"/"#"/"<timestamp>" 开头）
+```
+**验证**：同会话多轮 51.5s（cold）→ **14.6s（warm=true，只发增量）** ✅
+
+### 9.3 【教训】system-only key 导致跨会话串台
+
+第一版修复用了"最宽松候选 = sha1(model + system)"，结果：
+```
+两个不相关会话共用同一句短 system → 撞同一 key
+→ 第二次请求 resume 了第一次的 Cursor 会话
+→ 问"总结我们聊了什么"（58K 历史）却回答"你让我记住数字 4242"（另一会话内容）
+```
+**修复**：**移除 system-only 候选**——每个 key 必须含真实对话内容（≥1 条真实 user）。
+**验证**：会话B 回复"苹果"，未串到会话A 的"7777"或旧会话的"4242" ✅
+
+### 9.4 当前状态与选型建议
+
+| 后端 | 端口 | 状态 | 适合 |
+|---|---|---|---|
+| **Cursor SDK（官方）** | 45202 | ✅ tool_calls 透传、188 模型 | **首选**（编排/工具调用） |
+| **模型层桥** | 45201 | ✅ 可用（HTTP body 无长度限制） | tool_calls 场景备选 |
+| **Cursor CLI** | 45200 | ✅ 三处修复后可用（长历史走文件、warm 命中、不串台） | 派活式使用；多轮会话已可用 |
+
+**通用纪律**（与 §8 一致）：
+- 长任务**后台跑**，别 `job_output(wait:true)` 干等（本机 preset 单次等待上限已收紧到 60s）
+- 前沿模型（claude/gpt/gemini）**必走 7890 代理**；自研池（grok/composer）直连即可
+- 断线重试 1-2 次属正常（§8.4），retry 耗尽无 success 才判定真失败
