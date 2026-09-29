@@ -19,3 +19,6 @@ node_modules/
 
 __pycache__/
 *.pyc
+
+# gateway 临时 prompt 文件
+.cursor-gw/
