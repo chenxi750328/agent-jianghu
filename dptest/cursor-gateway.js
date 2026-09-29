@@ -214,6 +214,45 @@ function renderPrompt(messages) {
 // ---------------------------------------------------------------------------
 // cursor-agent child process
 // ---------------------------------------------------------------------------
+// Linux caps ONE argv string at 128 KiB (MAX_ARG_STRLEN). A grown DSH history
+// renders far past that — spawning with the prompt as an argument therefore
+// failed with E2BIG or delivered a truncated prompt, which is why the CLI
+// backend "went incoherent" on long sessions while the HTTP bridge stayed
+// fine. Above this threshold the prompt is written to a workspace file and the
+// argument becomes a short instruction to read it (cursor-agent does not read
+// stdin).
+const ARGV_SAFE_CHARS = Number(process.env.CURSOR_GATEWAY_ARGV_SAFE_CHARS || 40000);
+const PROMPT_DIR = path.join(WORKSPACE, '.cursor-gw');
+const PROMPT_KEEP = Number(process.env.CURSOR_GATEWAY_PROMPT_KEEP || 20);
+
+function prunePromptFiles() {
+  try {
+    const files = fs.readdirSync(PROMPT_DIR)
+      .filter((f) => f.startsWith('p-') && f.endsWith('.txt'))
+      .map((f) => ({ f, t: fs.statSync(path.join(PROMPT_DIR, f)).mtimeMs }))
+      .sort((a, b) => b.t - a.t);
+    for (const { f } of files.slice(PROMPT_KEEP)) fs.unlinkSync(path.join(PROMPT_DIR, f));
+  } catch { /* best effort */ }
+}
+
+function promptToArgument(prompt) {
+  if (prompt.length <= ARGV_SAFE_CHARS) return prompt;
+  try {
+    fs.mkdirSync(PROMPT_DIR, { recursive: true });
+    const name = `p-${Date.now().toString(36)}-${crypto.randomBytes(4).toString('hex')}.txt`;
+    const file = path.join(PROMPT_DIR, name);
+    fs.writeFileSync(file, prompt);
+    prunePromptFiles();
+    log(`prompt ${prompt.length} chars -> file ${file}`);
+    return `请先用 Read 工具完整读取文件 ${file}（该文件是你的完整任务与上下文），然后严格按其中的要求执行。不要只回复确认，直接完成任务。`;
+  } catch (e) {
+    // fall back to the raw argument; a hard truncation is still better than a
+    // spawn-level failure for the caller to reason about.
+    log(`prompt file fallback failed: ${e.message}`);
+    return prompt;
+  }
+}
+
 function spawnAgent(cursorModel, prompt, resumeChatId) {
   const args = [
     '-p',
@@ -225,9 +264,8 @@ function spawnAgent(cursorModel, prompt, resumeChatId) {
   ];
   if (resumeChatId) args.push('--resume', resumeChatId);
   // Ask mode: read-only safety lock for testing (CURSOR_GATEWAY_ASK=1).
-  // cursor-agent then refuses write/shell mutations but may still read files.
   if (process.env.CURSOR_GATEWAY_ASK === '1') args.push('--mode', 'ask');
-  args.push(prompt);
+  args.push(promptToArgument(prompt));
   log(`spawn: --model ${cursorModel}${resumeChatId ? ` --resume ${resumeChatId}` : ''} prompt=${String(prompt).slice(0, 60)}...`);
   return spawn(AGENT_SH, args, { cwd: WORKSPACE, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
 }
