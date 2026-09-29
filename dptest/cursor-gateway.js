@@ -40,6 +40,43 @@ const DEBUG = !!process.env.CURSOR_GATEWAY_DEBUG;
 
 function log(...a) { if (DEBUG) console.log('[cursor-gateway]', ...a); }
 
+/** Cursor CLI may emit independent slices, cumulative prefixes, or full replays. */
+function applyAssistantText(acc, t) {
+  if (!t) return '';
+  if (!acc.content) {
+    acc.content = t;
+    return t;
+  }
+  if (t === acc.content || acc.content.startsWith(t)) return '';
+  if (t.startsWith(acc.content)) {
+    const d = t.slice(acc.content.length);
+    acc.content = t;
+    return d;
+  }
+  if (acc.content.includes(t)) return '';
+  acc.content += t;
+  return t;
+}
+
+function finishSse(res, acc, result, model) {
+  const usage = result && result.usage
+    ? { prompt_tokens: result.usage.inputTokens || 0, completion_tokens: result.usage.outputTokens || 0, total_tokens: (result.usage.inputTokens || 0) + (result.usage.outputTokens || 0) }
+    : undefined;
+  const authoritative = (result && result.result) || '';
+  if (authoritative) {
+    if (!acc.content) {
+      sse(res, { object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: { content: authoritative }, finish_reason: null }] });
+      acc.content = authoritative;
+    } else if (authoritative.startsWith(acc.content) && authoritative.length > acc.content.length) {
+      sse(res, { object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: { content: authoritative.slice(acc.content.length) }, finish_reason: null }] });
+      acc.content = authoritative;
+    }
+  }
+  sse(res, { object: 'chat.completion.chunk', model, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage });
+  res.write('data: [DONE]\n\n');
+  res.end();
+}
+
 // ---------------------------------------------------------------------------
 // Model catalog. `id` is what DSH lists; `cursorModel` is what cursor-agent
 // receives via --model.
@@ -89,12 +126,56 @@ function pruneState() {
   }
 }
 
-function sessionKeyFor(messages, model) {
+// Text of one message's content (string or block array).
+function msgText(m) {
+  if (!m) return '';
+  const c = m.content;
+  if (typeof c === 'string') return c;
+  if (Array.isArray(c)) return c.filter((x) => x && x.type === 'text').map((x) => x.text || '').join('\n');
+  return '';
+}
+
+// DSH injects runtime-context / plugin snapshots as user-role messages, and
+// their text CHANGES between rounds (file policy, tool snapshots, sizes from
+// ~456 to ~25k chars). Hashing "the first user message" therefore produced a
+// different key every round -> every request went cold and the gateway never
+// reused the Cursor chat. We now derive a MOST-SPECIFIC-FIRST key list and try
+// them in order, so a stable identity (system+model, or the first
+// human-looking user line) still hits.
+function hashKey(model, sys, extra) {
+  return crypto.createHash('sha1').update(`${model}\u0000${sys}\u0000${extra}`).digest('hex').slice(0, 20);
+}
+
+function isInjectedContext(text) {
+  if (!text) return true;
+  const t = text.trim();
+  if (t.length > 1500) return true;                                  // runtime snapshots are long
+  if (/^Current runtime context/i.test(t)) return true;              // file/approval policy snapshot
+  if (/^(#|<timestamp>|\[system\])/.test(t)) return true;            // wrapped/plugin forms
+  return false;
+}
+
+function sessionKeysFor(messages, model) {
   const system = (messages.find((m) => m.role === 'system') || {}).content || '';
-  const firstUser = (messages.find((m) => m.role === 'user') || {}).content || '';
   const sys = typeof system === 'string' ? system : JSON.stringify(system);
-  const fu = typeof firstUser === 'string' ? firstUser : JSON.stringify(firstUser);
-  return crypto.createHash('sha1').update(`${model}\u0000${sys}\u0000${fu}`).digest('hex').slice(0, 20);
+  const users = messages.filter((m) => m.role === 'user').map(msgText).filter(Boolean);
+  const keys = [];
+  const push = (extra) => {
+    const k = hashKey(model, sys, extra);
+    if (!keys.includes(k)) keys.push(k);
+  };
+  // 1) strict: very first user message, verbatim
+  if (users[0]) push(users[0]);
+  // 2) relaxed: first user line that does not look like injected context
+  const real = users.find((t) => !isInjectedContext(t));
+  if (real) push(real);
+  // 3) loosest: identity from the system prompt + model alone
+  push('');
+  return keys;
+}
+
+function sessionKeyFor(messages, model) {
+  return sessionKeysFor(messages, model)[0];
 }
 
 function lastUserText(messages) {
@@ -141,6 +222,9 @@ function spawnAgent(cursorModel, prompt, resumeChatId) {
     '--workspace', WORKSPACE,
   ];
   if (resumeChatId) args.push('--resume', resumeChatId);
+  // Ask mode: read-only safety lock for testing (CURSOR_GATEWAY_ASK=1).
+  // cursor-agent then refuses write/shell mutations but may still read files.
+  if (process.env.CURSOR_GATEWAY_ASK === '1') args.push('--mode', 'ask');
   args.push(prompt);
   log(`spawn: --model ${cursorModel}${resumeChatId ? ` --resume ${resumeChatId}` : ''} prompt=${String(prompt).slice(0, 60)}...`);
   return spawn(AGENT_SH, args, { cwd: WORKSPACE, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -168,12 +252,18 @@ function handleChat(req, res) {
     const stream = !!payload.stream;
     const cursorModel = resolveCursorModel(payload.model);
     const messages = Array.isArray(payload.messages) ? payload.messages : [];
-    const key = sessionKeyFor(messages, cursorModel);
+    const keys = sessionKeysFor(messages, cursorModel);
+    const key = keys[0];                    // strict key owns new mappings
+    const lookupKeys = keys;                // any of them may already map
     const delta = lastUserText(messages); // warm-round prompt
     const freshPrompt = renderPrompt(messages); // cold-round prompt
 
     const run = async () => {
-      const entry = sessionMap.get(key);
+      let entry = null;
+      for (const k of lookupKeys) {
+        const e = sessionMap.get(k);
+        if (e && e.chatId) { entry = e; break; }
+      }
       const resumeId = entry && entry.chatId ? entry.chatId : null;
       // Warm: send only the delta. Cold: full render, then capture chatId.
       const prompt = resumeId ? delta : freshPrompt;
@@ -217,12 +307,8 @@ function handleChat(req, res) {
             .filter((c) => c && c.type === 'text')
             .map((c) => c.text || '');
           for (const t of texts) {
-            if (!t) continue;
-            if (acc.content && (t === acc.content || acc.content.startsWith(t))) continue;
-            let d = t;
-            if (t.startsWith(acc.content) && acc.content.length < t.length) d = t.slice(acc.content.length);
-            acc.content = (acc.content && t.startsWith(acc.content)) ? t : acc.content + t;
-            if (stream) sse(res, { object: 'chat.completion.chunk', model: payload.model, choices: [{ index: 0, delta: { content: d }, finish_reason: null }] });
+            const d = applyAssistantText(acc, t);
+            if (d && stream) sse(res, { object: 'chat.completion.chunk', model: payload.model, choices: [{ index: 0, delta: { content: d }, finish_reason: null }] });
           }
         } else if (evt.type === 'thinking' && evt.subtype === 'delta' && typeof evt.text === 'string') {
           if (evt.text) {
@@ -258,14 +344,20 @@ function handleChat(req, res) {
         const elapsed = Date.now() - started;
         if (!ok) {
           // Resume may fail if the server-side chat expired; retry once cold.
-          if (resumeId && attempt === 0) {
+          // If we already streamed text, do not replay a second full answer on
+          // the same SSE (that is what made the GUI show the reply several times).
+          if (resumeId && attempt === 0 && !acc.content) {
             attempt = 1;
             log(`resume ${resumeId} failed (${code}); retrying fresh`);
             sessionMap.delete(key);
             persistState();
-            // Re-run the whole request cold (recursion depth 1).
             child.kill();
             runColdFallback();
+            return;
+          }
+          if (acc.content && stream) {
+            log(`resume ${resumeId || '-'} failed after ${acc.content.length} streamed chars; not cold-replaying`);
+            finishSse(res, acc, result, payload.model);
             return;
           }
           fail((result && result.result) || stderrBuf || `cursor-agent exited with code ${code}`, 502);
@@ -273,22 +365,13 @@ function handleChat(req, res) {
         }
         // Success: remember/refresh the mapping.
         if (capturedChatId) {
-          sessionMap.set(key, { chatId: capturedChatId, lastSeen: Date.now() });
+          for (const k of lookupKeys) sessionMap.set(k, { chatId: capturedChatId, lastSeen: Date.now() });
           pruneState();
           persistState();
           log(`session ${key} -> ${capturedChatId} (${elapsed}ms, warm=${!!resumeId})`);
         }
-        const usage = result && result.usage
-          ? { prompt_tokens: result.usage.inputTokens || 0, completion_tokens: result.usage.outputTokens || 0, total_tokens: (result.usage.inputTokens || 0) + (result.usage.outputTokens || 0) }
-          : undefined;
         if (stream) {
-          const authoritative = (result && result.result) || '';
-          if (authoritative && !authoritative.includes(acc.content)) {
-            sse(res, { object: 'chat.completion.chunk', model: payload.model, choices: [{ index: 0, delta: { content: authoritative }, finish_reason: null }] });
-          }
-          sse(res, { object: 'chat.completion.chunk', model: payload.model, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage });
-          res.write('data: [DONE]\n\n');
-          res.end();
+          finishSse(res, acc, result, payload.model);
         } else {
           res.end(JSON.stringify({
             id: `chatcmpl-${Date.now()}`,
@@ -296,7 +379,9 @@ function handleChat(req, res) {
             created: Math.floor(Date.now() / 1000),
             model: payload.model,
             choices: [{ index: 0, message: { role: 'assistant', content: (result && result.result) || acc.content || '' }, finish_reason: 'stop' }],
-            usage,
+            usage: result && result.usage
+              ? { prompt_tokens: result.usage.inputTokens || 0, completion_tokens: result.usage.outputTokens || 0, total_tokens: (result.usage.inputTokens || 0) + (result.usage.outputTokens || 0) }
+              : undefined,
           }));
         }
       });
@@ -320,12 +405,8 @@ function handleChat(req, res) {
               else if (evt.type === 'assistant') {
                 const texts = (evt.message && evt.message.content || []).filter((c) => c && c.type === 'text').map((c) => c.text || '');
                 for (const t of texts) {
-                  if (!t) continue;
-                  if (acc2.content && (t === acc2.content || acc2.content.startsWith(t))) continue;
-                  let d = t;
-                  if (t.startsWith(acc2.content) && acc2.content.length < t.length) d = t.slice(acc2.content.length);
-                  acc2.content = (acc2.content && t.startsWith(acc2.content)) ? t : acc2.content + t;
-                  if (stream) sse(res, { object: 'chat.completion.chunk', model: payload.model, choices: [{ index: 0, delta: { content: d }, finish_reason: null }] });
+                  const d = applyAssistantText(acc2, t);
+                  if (d && stream) sse(res, { object: 'chat.completion.chunk', model: payload.model, choices: [{ index: 0, delta: { content: d }, finish_reason: null }] });
                 }
               } else if (evt.type === 'thinking' && evt.subtype === 'delta' && evt.text) {
                 acc2.reasoning += evt.text;
@@ -342,18 +423,14 @@ function handleChat(req, res) {
             return;
           }
           if (chatId2) {
-            sessionMap.set(key, { chatId: chatId2, lastSeen: Date.now() });
+            for (const k of lookupKeys) sessionMap.set(k, { chatId: chatId2, lastSeen: Date.now() });
             pruneState(); persistState();
             log(`session ${key} -> ${chatId2} (cold fallback, ${Date.now() - started}ms)`);
           }
-          const usage2 = result2.usage ? { prompt_tokens: result2.usage.inputTokens || 0, completion_tokens: result2.usage.outputTokens || 0, total_tokens: (result2.usage.inputTokens || 0) + (result2.usage.outputTokens || 0) } : undefined;
           if (stream) {
-            const auth = (result2 && result2.result) || '';
-            if (auth && !auth.includes(acc2.content)) sse(res, { object: 'chat.completion.chunk', model: payload.model, choices: [{ index: 0, delta: { content: auth }, finish_reason: null }] });
-            sse(res, { object: 'chat.completion.chunk', model: payload.model, choices: [{ index: 0, delta: {}, finish_reason: 'stop' }], usage: usage2 });
-            res.write('data: [DONE]\n\n'); res.end();
+            finishSse(res, acc2, result2, payload.model);
           } else {
-            res.end(JSON.stringify({ id: `chatcmpl-${Date.now()}`, object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: payload.model, choices: [{ index: 0, message: { role: 'assistant', content: (result2 && result2.result) || acc2.content || '' }, finish_reason: 'stop' }], usage: usage2 }));
+            res.end(JSON.stringify({ id: `chatcmpl-${Date.now()}`, object: 'chat.completion', created: Math.floor(Date.now() / 1000), model: payload.model, choices: [{ index: 0, message: { role: 'assistant', content: (result2 && result2.result) || acc2.content || '' }, finish_reason: 'stop' }], usage: result2.usage ? { prompt_tokens: result2.usage.inputTokens || 0, completion_tokens: result2.usage.outputTokens || 0, total_tokens: (result2.usage.inputTokens || 0) + (result2.usage.outputTokens || 0) } : undefined }));
           }
         });
       }
