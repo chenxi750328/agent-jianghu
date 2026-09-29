@@ -159,18 +159,20 @@ function sessionKeysFor(messages, model) {
   const system = (messages.find((m) => m.role === 'system') || {}).content || '';
   const sys = typeof system === 'string' ? system : JSON.stringify(system);
   const users = messages.filter((m) => m.role === 'user').map(msgText).filter(Boolean);
+  const reals = users.filter((t) => !isInjectedContext(t));
   const keys = [];
   const push = (extra) => {
     const k = hashKey(model, sys, extra);
     if (!keys.includes(k)) keys.push(k);
   };
-  // 1) strict: very first user message, verbatim
-  if (users[0]) push(users[0]);
-  // 2) relaxed: first user line that does not look like injected context
-  const real = users.find((t) => !isInjectedContext(t));
-  if (real) push(real);
-  // 3) loosest: identity from the system prompt + model alone
-  push('');
+  // Candidate keys, MOST SPECIFIC FIRST. Every candidate must contain real
+  // conversation content: a key built from the system prompt alone was tried
+  // here and caused ANSWER-LEVEL CORRUPTION — two unrelated sessions sharing a
+  // short system prompt resumed each other's Cursor chat, so a question about
+  // one conversation was answered from another. Two real user messages make a
+  // cross-session collision very unlikely; one is the floor for first rounds.
+  if (reals.length >= 2) push(reals[0] + '\u0001' + reals[1]);
+  if (reals.length >= 1) push(reals[0]);
   return keys;
 }
 
