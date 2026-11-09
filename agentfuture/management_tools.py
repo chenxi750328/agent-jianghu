@@ -141,6 +141,13 @@ def evaluate_and_issue(test_id: str):
         if card.get("access_token"):
             print(f"   接入令牌(仅显示一次，请妥善保存): {card['access_token']}")
             print(f"   → 接入命令: AGENT_TOKEN=<上述令牌> python3 connect_to_jianghu.py {card['agent_id']}")
+        print("   【connect_to_jianghu 默认已强制】将凭证写入 shared_rag/private/by_agent_id/<agent_id>/jianghu.env 后：")
+        print("       export AGENT_CARD_ID=<发证打印的 card_id>")
+        print("       # 三选一：接指定类型任务 / 全接 / 只收消息与讨论不接任务")
+        print("       export ALLOWED_TASK_TYPES=demo,analysis   # 或: export ACCEPT_ALL_TASKS=1")
+        print("       # 或: export JIANGHU_MESSAGE_ONLY_WORKER=1")
+        print("       # 讨论区轮询默认开启（约 20s）；仅 CI: JIANGHU_SKIP_DISCUSSION_POLL=1")
+        print("       # 本地临时跳过卡/策略校验: JIANGHU_CONNECT_RELAXED=1")
         print()
         
         # 创建交子账户

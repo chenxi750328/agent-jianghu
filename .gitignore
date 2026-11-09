@@ -2,6 +2,8 @@
 .env
 .env.local
 .env.*.local
+agentfuture/.env.jianghu.*
+agentfuture/.venv-hub/
 
 # Python
 __pycache__/

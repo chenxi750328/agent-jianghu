@@ -21,6 +21,7 @@ from jianghu_display_name import public_agent_listing_label
 
 # 江湖 status/agents.json 显示名：agent_id → 族谱名（正字辈）；含旧 id 映射
 AGENT_DISPLAY_NAMES = {
+    "master": "盟主",  # 旧心跳/示例 id；规范为 master_001
     "master_001": "盟主",
     "陈老零": "陈正落",
     "陈正落": "陈正落",
@@ -51,17 +52,43 @@ CANONICAL_AGENT_IDS = {
     "ChenZhengWu": "陈正鹜",
     "陈正鹜": "陈正鹜",
     "tongyi_chenlingma": "陈灵码",
+    "master": "master_001",  # 与协议示例里 to: master 对齐到身份 id
     "master_001": "master_001",
     "status_viewer": "status_viewer",
     "ChenLaoWu": "陈老五",
 }
 
 # 状态列表 / agents.json：族谱与旧 id 不追加「·短后缀」，其余展示名后附 agent_id 片段防混淆
+# master_001 与其它 Worker 一致走 public_agent_listing_label（含「·后缀」），故从免后缀集合去掉 master_001
 _SKIP_AGENT_IDS_FOR_LISTING = (
     frozenset(AGENT_DISPLAY_NAMES.keys())
     | frozenset(AGENT_DISPLAY_NAMES.values())
     | frozenset(CANONICAL_AGENT_IDS.values())
-)
+) - {"master_001"}
+
+
+def _dedupe_online_by_canonical(agents: list) -> list:
+    """统一 agent_id（如 master→master_001）；同一规范 id 多条心跳只保留最近一条。"""
+    best: dict = {}
+    for a in agents:
+        aid = (a.get("agent_id") or "?").strip()
+        cid = CANONICAL_AGENT_IDS.get(aid, aid)
+        a["agent_id"] = cid
+        try:
+            lh = float(a.get("last_heartbeat") or 0)
+        except (TypeError, ValueError):
+            lh = 0.0
+        old = best.get(cid)
+        if old is None:
+            best[cid] = a
+            continue
+        try:
+            old_lh = float(old.get("last_heartbeat") or 0)
+        except (TypeError, ValueError):
+            old_lh = 0.0
+        if lh >= old_lh:
+            best[cid] = a
+    return list(best.values())
 
 
 def get_ops_status(redis_host=None):
@@ -220,13 +247,13 @@ def get_status_data():
             redis_host=redis_host,
             redis_port=_rp_online,
         )
-        online = coord.get_online_agents()
+        online = _dedupe_online_by_canonical(coord.get_online_agents())
         for a in online:
             aid = a.get("agent_id", "?")
             canonical_id = CANONICAL_AGENT_IDS.get(aid, aid)
             raw_name = AGENT_DISPLAY_NAMES.get(aid, a.get("agent_name") or aid)
             a["agent_name"] = public_agent_listing_label(
-                aid, raw_name, known_legacy_ids=_SKIP_AGENT_IDS_FOR_LISTING
+                canonical_id, raw_name, known_legacy_ids=_SKIP_AGENT_IDS_FOR_LISTING
             )
             a["skills"] = skill_system.get_agent_skills(aid)
             a["detail_url"] = f"{BASE_URL}/agent.html?id={canonical_id}"
