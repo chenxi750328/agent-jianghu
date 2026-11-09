@@ -25,13 +25,14 @@ import html
 import json
 import os
 import secrets
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
@@ -265,11 +266,41 @@ def github_callback(
 
 
 @app.post("/auth/verify")
-def auth_verify(body: VerifyBody):
-    """供 Worker 侧协调器调用：仅校验 Hub 存证。"""
+async def auth_verify(request: Request):
+    """
+    兼容两类请求：
+    1) Worker 侧 credential 校验（agent_id + token）
+    2) URL 校验 challenge（避免平台/页面将验证请求打到 /auth/verify 时直接 invalid）
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    try:
+        ua = request.headers.get("user-agent", "")
+        ct = request.headers.get("content-type", "")
+        sys.stderr.write(
+            f"[hub auth_verify] ua={ua!r} ct={ct!r} keys={list(body.keys())}\n"
+        )
+    except Exception:
+        pass
+
+    # 平台 URL 验证：按规范原样返回 challenge
+    if str(body.get("type") or "").strip() == "url_verification":
+        return {"challenge": str(body.get("challenge") or "")}
+    if body.get("challenge") is not None and body.get("agent_id") is None and body.get("token") is None:
+        return {"challenge": str(body.get("challenge") or "")}
+
+    agent_id = str(body.get("agent_id") or "").strip()
+    token = str(body.get("token") or "").strip()
+    if not agent_id or not token:
+        raise HTTPException(status_code=400, detail="agent_id and token required")
+
     r = connect()
-    if verify_agent_token(r, body.agent_id, body.token):
-        return {"ok": True, "agent_id": body.agent_id}
+    if verify_agent_token(r, agent_id, token):
+        return {"ok": True, "agent_id": agent_id}
     raise HTTPException(status_code=401, detail="invalid or expired credential")
 
 
@@ -594,3 +625,10 @@ def gov_get(proposal_id: str):
         "tally": tally,
         "vote_count": len(votes),
     }
+
+
+# ---------- Chat ----------
+
+from .chat import build_router as _build_chat_router  # noqa: E402
+
+app.include_router(_build_chat_router(_require_agent))
