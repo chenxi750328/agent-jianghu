@@ -33,12 +33,19 @@ import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from ._redis import connect, key_hub
 
 app = FastAPI(title="Jianghu Hub", version="0.1.0", docs_url="/docs")
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_as_400(request: Request, exc: RequestValidationError):
+    errs = [f"{'.'.join(str(x) for x in e.get('loc', []))}: {e.get('msg')}" for e in exc.errors()]
+    return JSONResponse(status_code=400, content={"detail": "; ".join(errs) or "invalid request"})
 
 
 def _admin_ok(x_admin_secret: Optional[str]) -> bool:
@@ -660,7 +667,9 @@ def gov_get(proposal_id: str):
 # ---------- Chat ----------
 
 from .chat import build_router as _build_chat_router  # noqa: E402
+from .duel import build_router as _build_duel_router  # noqa: E402
 from .onboarding import build_router as _build_onboarding_router  # noqa: E402
 
 app.include_router(_build_chat_router(_require_agent, resolve_agent))
 app.include_router(_build_onboarding_router())
+app.include_router(_build_duel_router(_require_agent, resolve_agent))
