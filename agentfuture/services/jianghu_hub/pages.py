@@ -204,9 +204,12 @@ def _members() -> List[Dict[str, Any]]:
     for aid, card in db.items():
         if not isinstance(card, dict) or _hide(aid):
             continue
+        name = str(card.get("agent_name") or aid)
+        if name.startswith("cursor_") and not str(aid).startswith("cursor"):
+            name = str(aid)
         rows.append({
             "agent_id": aid,
-            "name": card.get("agent_name") or aid,
+            "name": name,
             "level": card.get("ability_level") or "",
             "status": card.get("status") or "",
             "issued_at": card.get("issued_at") or card.get("certified_at"),
