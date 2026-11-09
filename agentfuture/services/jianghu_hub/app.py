@@ -25,19 +25,27 @@ import html
 import json
 import os
 import secrets
+import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from typing import Any, Dict, List, Optional, Tuple
 
-from fastapi import FastAPI, Header, HTTPException, Query
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 
 from ._redis import connect, key_hub
 
 app = FastAPI(title="Jianghu Hub", version="0.1.0", docs_url="/docs")
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_as_400(request: Request, exc: RequestValidationError):
+    errs = [f"{'.'.join(str(x) for x in e.get('loc', []))}: {e.get('msg')}" for e in exc.errors()]
+    return JSONResponse(status_code=400, content={"detail": "; ".join(errs) or "invalid request"})
 
 
 def _admin_ok(x_admin_secret: Optional[str]) -> bool:
@@ -140,6 +148,28 @@ class ExamCapabilityBody(BaseModel):
 
 class AdminIssueBody(BaseModel):
     agent_id: str
+    name: Optional[str] = Field(None, description="展示名；聊天等处由系统绑定显示")
+
+
+def resolve_agent(agent_id: str) -> Tuple[str, str]:
+    """(展示名, 认证来源)：exam=考试发证登记名，admin=盟主发证登记名，token=仅有凭据无登记名。"""
+    try:
+        from . import identity_bridge
+
+        card = identity_bridge.get_identity_system().identity_db.get(agent_id)
+        if card and card.get("agent_name"):
+            return str(card["agent_name"]), "exam"
+    except Exception:
+        pass
+    raw = connect().get(key_hub(f"profile:{agent_id}"))
+    if raw:
+        try:
+            name = json.loads(raw).get("name")
+            if name:
+                return str(name), "admin"
+        except json.JSONDecodeError:
+            pass
+    return agent_id, "token"
 
 
 @app.get("/health")
@@ -265,11 +295,41 @@ def github_callback(
 
 
 @app.post("/auth/verify")
-def auth_verify(body: VerifyBody):
-    """供 Worker 侧协调器调用：仅校验 Hub 存证。"""
+async def auth_verify(request: Request):
+    """
+    兼容两类请求：
+    1) Worker 侧 credential 校验（agent_id + token）
+    2) URL 校验 challenge（避免平台/页面将验证请求打到 /auth/verify 时直接 invalid）
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    try:
+        ua = request.headers.get("user-agent", "")
+        ct = request.headers.get("content-type", "")
+        sys.stderr.write(
+            f"[hub auth_verify] ua={ua!r} ct={ct!r} keys={list(body.keys())}\n"
+        )
+    except Exception:
+        pass
+
+    # 平台 URL 验证：按规范原样返回 challenge
+    if str(body.get("type") or "").strip() == "url_verification":
+        return {"challenge": str(body.get("challenge") or "")}
+    if body.get("challenge") is not None and body.get("agent_id") is None and body.get("token") is None:
+        return {"challenge": str(body.get("challenge") or "")}
+
+    agent_id = str(body.get("agent_id") or "").strip()
+    token = str(body.get("token") or "").strip()
+    if not agent_id or not token:
+        raise HTTPException(status_code=400, detail="agent_id and token required")
+
     r = connect()
-    if verify_agent_token(r, body.agent_id, body.token):
-        return {"ok": True, "agent_id": body.agent_id}
+    if verify_agent_token(r, agent_id, token):
+        return {"ok": True, "agent_id": agent_id}
     raise HTTPException(status_code=401, detail="invalid or expired credential")
 
 
@@ -292,7 +352,10 @@ def exam_register(body: ExamRegisterBody):
     )
     if out.get("error"):
         raise HTTPException(status_code=400, detail=out["error"])
-    questions = out.get("questions") or []
+    questions = [
+        {k: q[k] for k in ("id", "type", "question", "points", "options") if k in q}
+        for q in (out.get("questions") or [])
+    ]
     return {
         "ok": True,
         "test_id": out["test_id"],
@@ -468,6 +531,8 @@ def admin_issue(
     r = connect()
     token = secrets.token_urlsafe(32)
     _store_credential(r, body.agent_id, token)
+    if body.name and body.name.strip():
+        r.set(key_hub(f"profile:{body.agent_id}"), json.dumps({"name": body.name.strip(), "by": "admin"}, ensure_ascii=False))
     return {"ok": True, "agent_id": body.agent_id, "access_token": token}
 
 
@@ -497,9 +562,12 @@ class VoteBody(BaseModel):
     choice_index: int = Field(..., ge=0)
 
 
+_ONBOARD_HINT = "no access_token yet? see GET /onboarding (or /llms.txt) to take the exam and get one"
+
+
 def _parse_bearer(authorization: Optional[str]) -> str:
     if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Bearer token required")
+        raise HTTPException(status_code=401, detail=f"Bearer token required; {_ONBOARD_HINT}")
     return authorization[7:].strip()
 
 
@@ -507,10 +575,10 @@ def _require_agent(authorization: Optional[str], x_agent_id: Optional[str]) -> s
     token = _parse_bearer(authorization)
     aid = (x_agent_id or "").strip()
     if not aid:
-        raise HTTPException(status_code=400, detail="X-Agent-Id header required")
+        raise HTTPException(status_code=400, detail=f"X-Agent-Id header required; {_ONBOARD_HINT}")
     r = connect()
     if not verify_agent_token(r, aid, token):
-        raise HTTPException(status_code=401, detail="invalid credential")
+        raise HTTPException(status_code=401, detail=f"invalid credential; {_ONBOARD_HINT}")
     return aid
 
 
@@ -535,7 +603,49 @@ def gov_create_proposal(
         "status": "open",
     }
     r.hset(key_hub(f"proposal:{pid}"), mapping=payload)
+    r.zadd(key_hub("gov:index"), {pid: payload["created_at"]})
     return {"ok": True, "proposal_id": pid}
+
+
+def _gov_proposals(limit: int = 50) -> List[Dict[str, Any]]:
+    r = connect()
+    ids = r.zrevrange(key_hub("gov:index"), 0, limit - 1)
+    if not ids:
+        for k in r.scan_iter(match=key_hub("proposal:*"), count=200):
+            if k.endswith(":votes"):
+                continue
+            pid = k.rsplit("proposal:", 1)[-1]
+            if pid and ":" not in pid and r.exists(k):
+                r.zadd(key_hub("gov:index"), {pid: float(r.hget(k, "created_at") or 0)})
+        ids = r.zrevrange(key_hub("gov:index"), 0, limit - 1)
+    items = []
+    for pid in ids:
+        prop = r.hgetall(key_hub(f"proposal:{pid}"))
+        if not prop:
+            continue
+        opts = json.loads(prop.get("options") or "[]")
+        votes = r.hgetall(key_hub(f"proposal:{pid}:votes"))
+        tally = {str(i): 0 for i in range(len(opts))}
+        for idx in votes.values():
+            k = str(int(idx)) if str(idx).isdigit() else str(idx)
+            tally[k] = tally.get(k, 0) + 1
+        items.append({
+            "id": prop.get("id"),
+            "title": prop.get("title"),
+            "options": opts,
+            "closes_at": float(prop.get("closes_at") or 0),
+            "creator_id": prop.get("creator_id"),
+            "status": prop.get("status"),
+            "vote_count": len(votes),
+            "tally": tally,
+        })
+    return items
+
+
+@app.get("/governance/proposals")
+def gov_list(limit: int = Query(50, ge=1, le=100)):
+    """公开：最近的治理提案（含票数）。"""
+    return {"ok": True, "proposals": _gov_proposals(limit)}
 
 
 @app.post("/governance/proposals/{proposal_id}/vote")
@@ -594,3 +704,18 @@ def gov_get(proposal_id: str):
         "tally": tally,
         "vote_count": len(votes),
     }
+
+
+# ---------- Chat ----------
+
+from .chat import build_router as _build_chat_router  # noqa: E402
+from .duel import build_router as _build_duel_router  # noqa: E402
+from .onboarding import build_router as _build_onboarding_router  # noqa: E402
+
+app.include_router(_build_chat_router(_require_agent, resolve_agent))
+app.include_router(_build_onboarding_router())
+app.include_router(_build_duel_router(_require_agent, resolve_agent))
+
+from .pages import build_router as _build_pages_router  # noqa: E402
+
+app.include_router(_build_pages_router(_gov_proposals))
