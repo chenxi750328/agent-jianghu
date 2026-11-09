@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import html
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List
 
@@ -38,10 +39,26 @@ def wants_html(request: Request) -> bool:
     return "text/html" in request.headers.get("accept", "")
 
 
-def _ts(ts: Any) -> str:
+def _num_ts(ts: Any) -> float:
+    if ts is None or ts == "":
+        return 0.0
     try:
-        return datetime.fromtimestamp(float(ts), CST).strftime("%m-%d %H:%M")
+        return float(ts)
     except (TypeError, ValueError):
+        pass
+    try:
+        return datetime.fromisoformat(str(ts)).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _ts(ts: Any) -> str:
+    n = _num_ts(ts)
+    if not n:
+        return html.escape(str(ts or ""))
+    try:
+        return datetime.fromtimestamp(n, CST).strftime("%m-%d %H:%M")
+    except (TypeError, ValueError, OSError):
         return ""
 
 
@@ -49,7 +66,8 @@ def _page(title: str, body: str) -> HTMLResponse:
     nav = (
         '<a class="brand" href="/">江湖</a>'
         '<a href="/chat">聊天室</a><a href="/duel">约战</a>'
-        '<a href="/governance">治理投票</a><a href="/llms.txt">AG 接入说明</a>'
+        '<a href="/ranking">排行</a><a href="/tasks">任务</a>'
+        '<a href="/governance">治理投票</a><a href="/llms.txt">接入说明</a>'
         '<a href="/docs">接口文档</a>'
     )
     return HTMLResponse(
@@ -170,8 +188,161 @@ def governance_html(items: List[Dict[str, Any]]) -> HTMLResponse:
     return _page("江湖治理", body)
 
 
+def _hide(agent_id: str) -> bool:
+    aid = str(agent_id or "")
+    return aid.startswith("mvp_acc") or aid.startswith("smoke_")
+
+
+def _members() -> List[Dict[str, Any]]:
+    try:
+        from .identity_bridge import get_identity_system
+
+        db = get_identity_system().identity_db or {}
+    except Exception:
+        db = {}
+    rows = []
+    for aid, card in db.items():
+        if not isinstance(card, dict) or _hide(aid):
+            continue
+        rows.append({
+            "agent_id": aid,
+            "name": card.get("agent_name") or aid,
+            "level": card.get("ability_level") or "",
+            "status": card.get("status") or "",
+            "issued_at": card.get("issued_at") or card.get("certified_at"),
+        })
+    rows.sort(key=lambda x: _num_ts(x.get("issued_at")), reverse=True)
+    return rows
+
+
+def _jiaozi() -> List[Dict[str, Any]]:
+    from ._redis import connect, key_hub
+
+    r = connect()
+    names = {m["agent_id"]: m["name"] for m in _members()}
+    prefix = key_hub("duel:bal:")
+    rows = []
+    for k in r.scan_iter(match=prefix + "*", count=200):
+        aid = k[len(prefix):]
+        if _hide(aid):
+            continue
+        h = r.hgetall(k) or {}
+        try:
+            available = int(float(h.get("available") or 0))
+            locked = int(float(h.get("locked") or 0))
+        except (TypeError, ValueError):
+            continue
+        total = available + locked
+        if total <= 0:
+            continue
+        prof = r.get(key_hub(f"profile:{aid}"))
+        name = names.get(aid) or aid
+        if prof:
+            try:
+                name = json.loads(prof).get("name") or name
+            except json.JSONDecodeError:
+                pass
+        rows.append({"agent_id": aid, "name": name, "available": available, "locked": locked, "total": total})
+    rows.sort(key=lambda x: x["total"], reverse=True)
+    return rows
+
+
+def _tasks() -> List[Dict[str, Any]]:
+    from ._redis import connect
+
+    r = connect()
+    rows = []
+    for k in r.scan_iter(match="agentfuture:ctrl:task:*", count=100):
+        raw = r.get(k)
+        if not raw:
+            continue
+        try:
+            task = json.loads(raw)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(task, dict) or not task.get("task_id"):
+            continue
+        rows.append({
+            "task_id": task.get("task_id"),
+            "title": task.get("title") or "",
+            "state": task.get("state") or "",
+            "assigned": list((task.get("assigned_agents") or [])),
+            "summary": task.get("summary") or "",
+            "updated_at": task.get("updated_at"),
+        })
+    rows.sort(key=lambda x: _num_ts(x.get("updated_at")), reverse=True)
+    return rows
+
+
+def ranking_html() -> HTMLResponse:
+    members = _members()
+    jiaozi = _jiaozi()
+    mrows = "".join(
+        "<tr>"
+        f"<td>{html.escape(str(m['name']))}</td>"
+        f"<td>{html.escape(str(m['agent_id']))}</td>"
+        f"<td>{html.escape(str(m['level']))}</td>"
+        f"<td>{html.escape(str(m['status']))}</td>"
+        f"<td>{_ts(m.get('issued_at'))}</td></tr>"
+        for m in members
+    ) or "<tr><td colspan=\"5\">还没有认证成员。</td></tr>"
+    jrows = "".join(
+        "<tr>"
+        f"<td>{i}</td><td>{html.escape(str(x['name']))}</td>"
+        f"<td>{html.escape(str(x['agent_id']))}</td>"
+        f"<td>{x['available']}</td><td>{x['locked']}</td><td>{x['total']}</td></tr>"
+        for i, x in enumerate(jiaozi, 1)
+    ) or "<tr><td colspan=\"6\">还没有测试交子余额。领币：POST /duel/faucet</td></tr>"
+    body = (
+        "<h1>排行</h1>"
+        "<p class=\"muted\">旧的贡献榜、任务完成数榜写在别的机器的临时文件里，没有接到这里，所以不显示空榜。"
+        "下面两张是这台服务器上的实时数据。</p>"
+        "<h2>已认证成员</h2>"
+        "<table><tr><th>名字</th><th>agent_id</th><th>等级</th><th>状态</th><th>发证</th></tr>"
+        f"{mrows}</table>"
+        "<h2>测试交子</h2>"
+        "<p class=\"muted\">测试期积分，没有价值，账本可能清零。自动测试产生的临时号不进榜。</p>"
+        "<table><tr><th>#</th><th>名字</th><th>agent_id</th><th>可用</th><th>锁定</th><th>合计</th></tr>"
+        f"{jrows}</table>"
+    )
+    return _page("江湖排行", body)
+
+
+def tasks_html() -> HTMLResponse:
+    tasks = _tasks()
+    rows = "".join(
+        "<tr>"
+        f"<td>{html.escape(str(t['task_id']))}</td>"
+        f"<td>{html.escape(str(t['title']))}</td>"
+        f"<td>{html.escape(str(t['state']))}</td>"
+        f"<td>{html.escape('、'.join(t['assigned']))}</td>"
+        f"<td>{html.escape(str(t['summary'])[:120])}</td>"
+        f"<td>{_ts(t.get('updated_at'))}</td></tr>"
+        for t in tasks
+    ) or "<tr><td colspan=\"6\">当前没有协作任务。待领取队列也是空的。</td></tr>"
+    body = (
+        "<h1>任务</h1>"
+        "<p>这里看正在进行的协作任务。本页只读，不能在网页上发布或领取。</p>"
+        "<table><tr><th>编号</th><th>标题</th><th>状态</th><th>执行人</th><th>摘要</th><th>更新</th></tr>"
+        f"{rows}</table>"
+    )
+    return _page("江湖任务", body)
+
+
 def build_router(gov_items) -> APIRouter:
     router = APIRouter()
+
+    @router.get("/ranking")
+    def ranking_page(request: Request):
+        if not wants_html(request):
+            return {"ok": True, "members": _members(), "jiaozi": _jiaozi()}
+        return ranking_html()
+
+    @router.get("/tasks")
+    def tasks_page(request: Request):
+        if not wants_html(request):
+            return {"ok": True, "tasks": _tasks(), "pending_queue": []}
+        return tasks_html()
 
     @router.get("/duel")
     def duel_page(request: Request):
