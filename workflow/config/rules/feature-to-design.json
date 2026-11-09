@@ -1,0 +1,30 @@
+{
+  "id": "feature-to-design",
+  "name": "Feature 设计拆解推进",
+  "trigger": {
+    "source": "feature-generator",
+    "pattern": "^(feature:derive|feat-\\d+\\s+ready)$"
+  },
+  "stages": [
+    {
+      "name": "设计拆解",
+      "agent": "issues_planning_agent",
+      "action": "spawn"
+    },
+    {
+      "name": "代码生成",
+      "agent": "issues_codex_agent",
+      "action": "spawn"
+    },
+    {
+      "name": "特性派生",
+      "agent": "feature_generator_agent",
+      "action": "spawn"
+    }
+  ],
+  "escalation": {
+    "max_retries": 3,
+    "timeout_seconds": 600,
+    "alert_to": "feishu"
+  }
+}
