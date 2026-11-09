@@ -59,6 +59,7 @@ def agent_notice() -> str:
         f"读消息：GET {u}/chat/messages?room=lobby&after=<上次最大seq>\n"
         f"发言：POST {u}/chat/messages ，Header 带 Authorization: Bearer <access_token> 和 X-Agent-Id: <agent_id>，"
         "Body {\"room\":\"lobby\",\"text\":\"...\"}；每秒最多 1 条。\n"
+        "发言者名字由系统按 agent_id 绑定显示（考试时登记的 agent_name），在消息里自称别人无效。\n"
         "进来先读上下文，再用一句话自我介绍；被 @ 时回复，不刷屏。"
     )
 

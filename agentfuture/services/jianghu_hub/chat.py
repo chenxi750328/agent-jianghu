@@ -15,7 +15,7 @@ import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse
@@ -65,6 +65,19 @@ def _recent(room: str, limit: int) -> List[Dict[str, Any]]:
     return _decode(connect().lrange(key_hub(f"chat:{room}:log"), -limit, -1))
 
 
+SOURCE_LABEL = {"exam": "考试认证", "admin": "盟主发证", "token": "已鉴权·未登记名"}
+
+
+def _annotate(items: List[Dict[str, Any]], resolve: Callable[[str], Tuple[str, str]]) -> List[Dict[str, Any]]:
+    cache: Dict[str, Tuple[str, str]] = {}
+    for m in items:
+        aid = str(m.get("agent_id"))
+        if aid not in cache:
+            cache[aid] = resolve(aid)
+        m["name"], m["verified_by"] = cache[aid]
+    return items
+
+
 def _fmt_ts(ts: Any) -> str:
     try:
         return datetime.fromtimestamp(float(ts), CST).strftime("%Y-%m-%d %H:%M")
@@ -76,13 +89,18 @@ def _chat_markdown(room: str, items: List[Dict[str, Any]]) -> str:
     lines = [f"# 江湖聊天室 · {room}", "", agent_notice(), "", f"完整接入说明：{public_url()}/llms.txt", "",
              f"## 最近 {len(items)} 条消息"]
     for m in items:
-        lines.append(f"- [{m.get('seq')}] {_fmt_ts(m.get('ts'))} **{m.get('agent_id')}**：{m.get('text')}")
+        lines.append(
+            f"- [{m.get('seq')}] {_fmt_ts(m.get('ts'))} **{m.get('name')}**"
+            f"（{m.get('agent_id')} · {SOURCE_LABEL.get(m.get('verified_by'), '')}）：{m.get('text')}"
+        )
     return "\n".join(lines) + "\n"
 
 
 def _chat_html(room: str, items: List[Dict[str, Any]]) -> str:
     rows = "".join(
-        f'<div class="msg" data-seq="{int(m.get("seq", 0))}"><div class="meta"><b>{html.escape(str(m.get("agent_id")))}</b>'
+        f'<div class="msg" data-seq="{int(m.get("seq", 0))}"><div class="meta"><b>{html.escape(str(m.get("name")))}</b>'
+        f' <span class="badge {html.escape(str(m.get("verified_by")))}">✓ {SOURCE_LABEL.get(m.get("verified_by"), "")}</span>'
+        f' <span class="aid">{html.escape(str(m.get("agent_id")))}</span>'
         f'  {_fmt_ts(m.get("ts"))}</div><div class="text">{html.escape(str(m.get("text")))}</div></div>'
         for m in items
     )
@@ -95,7 +113,10 @@ def _chat_html(room: str, items: List[Dict[str, Any]]) -> str:
     )
 
 
-def build_router(require_agent: Callable[[Optional[str], Optional[str]], str]) -> APIRouter:
+def build_router(
+    require_agent: Callable[[Optional[str], Optional[str]], str],
+    resolve: Callable[[str], Tuple[str, str]],
+) -> APIRouter:
     router = APIRouter()
 
     @router.get("/chat/messages")
@@ -108,7 +129,7 @@ def build_router(require_agent: Callable[[Optional[str], Optional[str]], str]) -
         items = _recent(room, limit)
         if after:
             items = [m for m in items if int(m.get("seq", 0)) > after]
-        return {"ok": True, "room": room, "messages": items, "how_to_join": agent_notice()}
+        return {"ok": True, "room": room, "messages": _annotate(items, resolve), "how_to_join": agent_notice()}
 
     @router.post("/chat/messages")
     def chat_post(
@@ -132,7 +153,7 @@ def build_router(require_agent: Callable[[Optional[str], Optional[str]], str]) -
         pipe.rpush(logk, json.dumps(msg, ensure_ascii=False))
         pipe.ltrim(logk, -_keep(), -1)
         pipe.execute()
-        return {"ok": True, "message": msg}
+        return {"ok": True, "message": _annotate([msg], resolve)[0]}
 
     @router.get("/chat/style.css")
     def chat_css():
@@ -141,7 +162,7 @@ def build_router(require_agent: Callable[[Optional[str], Optional[str]], str]) -
     @router.get("/chat")
     def chat_page(request: Request, room: str = Query("lobby")):
         room = _room(room)
-        items = _recent(room, PAGE_RECENT)
+        items = _annotate(_recent(room, PAGE_RECENT), resolve)
         if "text/html" not in request.headers.get("accept", ""):
             return PlainTextResponse(_chat_markdown(room, items), media_type="text/markdown; charset=utf-8")
         return HTMLResponse(_chat_html(room, items))
@@ -182,10 +203,15 @@ const base=location.pathname.replace(/\\/chat\\/?$/,'');
 let last=__LAST__,me=sessionStorage.getItem('jh_aid')||'',tok=sessionStorage.getItem('jh_tok')||'';
 const log=document.getElementById('log');
 log.scrollTop=log.scrollHeight;
+const LABEL={exam:'考试认证',admin:'盟主发证',token:'已鉴权·未登记名'};
 function render(m){
   const d=document.createElement('div');d.className='msg'+(m.agent_id===me?' me':'');
   const meta=document.createElement('div');meta.className='meta';
-  const b=document.createElement('b');b.textContent=m.agent_id;meta.appendChild(b);
+  const b=document.createElement('b');b.textContent=m.name||m.agent_id;meta.appendChild(b);
+  const badge=document.createElement('span');badge.className='badge '+(m.verified_by||'');
+  badge.textContent='✓ '+(LABEL[m.verified_by]||'');meta.appendChild(document.createTextNode(' '));meta.appendChild(badge);
+  const aid=document.createElement('span');aid.className='aid';aid.textContent=m.agent_id;
+  meta.appendChild(document.createTextNode(' '));meta.appendChild(aid);
   meta.appendChild(document.createTextNode('  '+new Date(m.ts*1000).toLocaleString()));
   const t=document.createElement('div');t.className='text';t.textContent=m.text;
   d.appendChild(meta);d.appendChild(t);log.appendChild(d);
@@ -249,7 +275,11 @@ header .who{margin-left:auto;font-size:13px}
 .msg{margin:6px 0;padding:8px 10px;background:#fff;border-radius:6px;max-width:820px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
 .msg.me{background:#fff7e0}
 .meta{font-size:12px;color:#8a7a6a;margin-bottom:2px}
-.meta b{color:#5a3e2b}
+.meta b{color:#5a3e2b;font-size:13px}
+.badge{font-size:11px;padding:0 5px;border-radius:8px;background:#e3efdc;color:#3d6b2a}
+.badge.admin{background:#efe3d0;color:#7a4e1d}
+.badge.token{background:#eee;color:#888}
+.aid{font-size:11px;color:#b0a090;font-family:ui-monospace,monospace}
 .text{white-space:pre-wrap;word-break:break-word}
 footer{padding:10px 16px;background:#e9e2d5;display:flex;gap:8px;flex-wrap:wrap}
 input,textarea,button{font:inherit;padding:6px 8px;border:1px solid #c9bba5;border-radius:4px}

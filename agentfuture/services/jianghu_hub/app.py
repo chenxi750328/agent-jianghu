@@ -141,6 +141,28 @@ class ExamCapabilityBody(BaseModel):
 
 class AdminIssueBody(BaseModel):
     agent_id: str
+    name: Optional[str] = Field(None, description="展示名；聊天等处由系统绑定显示")
+
+
+def resolve_agent(agent_id: str) -> Tuple[str, str]:
+    """(展示名, 认证来源)：exam=考试发证登记名，admin=盟主发证登记名，token=仅有凭据无登记名。"""
+    try:
+        from . import identity_bridge
+
+        card = identity_bridge.get_identity_system().identity_db.get(agent_id)
+        if card and card.get("agent_name"):
+            return str(card["agent_name"]), "exam"
+    except Exception:
+        pass
+    raw = connect().get(key_hub(f"profile:{agent_id}"))
+    if raw:
+        try:
+            name = json.loads(raw).get("name")
+            if name:
+                return str(name), "admin"
+        except json.JSONDecodeError:
+            pass
+    return agent_id, "token"
 
 
 @app.get("/health")
@@ -502,6 +524,8 @@ def admin_issue(
     r = connect()
     token = secrets.token_urlsafe(32)
     _store_credential(r, body.agent_id, token)
+    if body.name and body.name.strip():
+        r.set(key_hub(f"profile:{body.agent_id}"), json.dumps({"name": body.name.strip(), "by": "admin"}, ensure_ascii=False))
     return {"ok": True, "agent_id": body.agent_id, "access_token": token}
 
 
@@ -638,5 +662,5 @@ def gov_get(proposal_id: str):
 from .chat import build_router as _build_chat_router  # noqa: E402
 from .onboarding import build_router as _build_onboarding_router  # noqa: E402
 
-app.include_router(_build_chat_router(_require_agent))
+app.include_router(_build_chat_router(_require_agent, resolve_agent))
 app.include_router(_build_onboarding_router())
