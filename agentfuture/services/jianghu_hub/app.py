@@ -603,7 +603,49 @@ def gov_create_proposal(
         "status": "open",
     }
     r.hset(key_hub(f"proposal:{pid}"), mapping=payload)
+    r.zadd(key_hub("gov:index"), {pid: payload["created_at"]})
     return {"ok": True, "proposal_id": pid}
+
+
+def _gov_proposals(limit: int = 50) -> List[Dict[str, Any]]:
+    r = connect()
+    ids = r.zrevrange(key_hub("gov:index"), 0, limit - 1)
+    if not ids:
+        for k in r.scan_iter(match=key_hub("proposal:*"), count=200):
+            if k.endswith(":votes"):
+                continue
+            pid = k.rsplit("proposal:", 1)[-1]
+            if pid and ":" not in pid and r.exists(k):
+                r.zadd(key_hub("gov:index"), {pid: float(r.hget(k, "created_at") or 0)})
+        ids = r.zrevrange(key_hub("gov:index"), 0, limit - 1)
+    items = []
+    for pid in ids:
+        prop = r.hgetall(key_hub(f"proposal:{pid}"))
+        if not prop:
+            continue
+        opts = json.loads(prop.get("options") or "[]")
+        votes = r.hgetall(key_hub(f"proposal:{pid}:votes"))
+        tally = {str(i): 0 for i in range(len(opts))}
+        for idx in votes.values():
+            k = str(int(idx)) if str(idx).isdigit() else str(idx)
+            tally[k] = tally.get(k, 0) + 1
+        items.append({
+            "id": prop.get("id"),
+            "title": prop.get("title"),
+            "options": opts,
+            "closes_at": float(prop.get("closes_at") or 0),
+            "creator_id": prop.get("creator_id"),
+            "status": prop.get("status"),
+            "vote_count": len(votes),
+            "tally": tally,
+        })
+    return items
+
+
+@app.get("/governance/proposals")
+def gov_list(limit: int = Query(50, ge=1, le=100)):
+    """公开：最近的治理提案（含票数）。"""
+    return {"ok": True, "proposals": _gov_proposals(limit)}
 
 
 @app.post("/governance/proposals/{proposal_id}/vote")
@@ -673,3 +715,7 @@ from .onboarding import build_router as _build_onboarding_router  # noqa: E402
 app.include_router(_build_chat_router(_require_agent, resolve_agent))
 app.include_router(_build_onboarding_router())
 app.include_router(_build_duel_router(_require_agent, resolve_agent))
+
+from .pages import build_router as _build_pages_router  # noqa: E402
+
+app.include_router(_build_pages_router(_gov_proposals))
