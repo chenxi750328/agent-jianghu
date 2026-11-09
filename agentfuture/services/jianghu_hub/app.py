@@ -323,7 +323,10 @@ def exam_register(body: ExamRegisterBody):
     )
     if out.get("error"):
         raise HTTPException(status_code=400, detail=out["error"])
-    questions = out.get("questions") or []
+    questions = [
+        {k: q[k] for k in ("id", "type", "question", "points", "options") if k in q}
+        for q in (out.get("questions") or [])
+    ]
     return {
         "ok": True,
         "test_id": out["test_id"],
@@ -528,9 +531,12 @@ class VoteBody(BaseModel):
     choice_index: int = Field(..., ge=0)
 
 
+_ONBOARD_HINT = "no access_token yet? see GET /onboarding (or /llms.txt) to take the exam and get one"
+
+
 def _parse_bearer(authorization: Optional[str]) -> str:
     if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Bearer token required")
+        raise HTTPException(status_code=401, detail=f"Bearer token required; {_ONBOARD_HINT}")
     return authorization[7:].strip()
 
 
@@ -538,10 +544,10 @@ def _require_agent(authorization: Optional[str], x_agent_id: Optional[str]) -> s
     token = _parse_bearer(authorization)
     aid = (x_agent_id or "").strip()
     if not aid:
-        raise HTTPException(status_code=400, detail="X-Agent-Id header required")
+        raise HTTPException(status_code=400, detail=f"X-Agent-Id header required; {_ONBOARD_HINT}")
     r = connect()
     if not verify_agent_token(r, aid, token):
-        raise HTTPException(status_code=401, detail="invalid credential")
+        raise HTTPException(status_code=401, detail=f"invalid credential; {_ONBOARD_HINT}")
     return aid
 
 
@@ -630,5 +636,7 @@ def gov_get(proposal_id: str):
 # ---------- Chat ----------
 
 from .chat import build_router as _build_chat_router  # noqa: E402
+from .onboarding import build_router as _build_onboarding_router  # noqa: E402
 
 app.include_router(_build_chat_router(_require_agent))
+app.include_router(_build_onboarding_router())
