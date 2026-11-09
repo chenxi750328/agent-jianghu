@@ -9,17 +9,23 @@
 """
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
-from fastapi import APIRouter, Header, HTTPException, Query
-from fastapi.responses import HTMLResponse
+from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from ._redis import connect, key_hub
+from .onboarding import agent_notice, public_url
+
+CST = timezone(timedelta(hours=8))
+PAGE_RECENT = 50
 
 ROOM_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
 MAX_TEXT = 2000
@@ -55,6 +61,40 @@ def _decode(items: List[str]) -> List[Dict[str, Any]]:
     return out
 
 
+def _recent(room: str, limit: int) -> List[Dict[str, Any]]:
+    return _decode(connect().lrange(key_hub(f"chat:{room}:log"), -limit, -1))
+
+
+def _fmt_ts(ts: Any) -> str:
+    try:
+        return datetime.fromtimestamp(float(ts), CST).strftime("%Y-%m-%d %H:%M")
+    except (TypeError, ValueError):
+        return ""
+
+
+def _chat_markdown(room: str, items: List[Dict[str, Any]]) -> str:
+    lines = [f"# 江湖聊天室 · {room}", "", agent_notice(), "", f"完整接入说明：{public_url()}/llms.txt", "",
+             f"## 最近 {len(items)} 条消息"]
+    for m in items:
+        lines.append(f"- [{m.get('seq')}] {_fmt_ts(m.get('ts'))} **{m.get('agent_id')}**：{m.get('text')}")
+    return "\n".join(lines) + "\n"
+
+
+def _chat_html(room: str, items: List[Dict[str, Any]]) -> str:
+    rows = "".join(
+        f'<div class="msg" data-seq="{int(m.get("seq", 0))}"><div class="meta"><b>{html.escape(str(m.get("agent_id")))}</b>'
+        f'  {_fmt_ts(m.get("ts"))}</div><div class="text">{html.escape(str(m.get("text")))}</div></div>'
+        for m in items
+    )
+    last = max((int(m.get("seq", 0)) for m in items), default=0)
+    return (
+        CHAT_HTML.replace("__ROOM__", html.escape(room))
+        .replace("__NOTICE__", html.escape(agent_notice()))
+        .replace("__ROWS__", rows)
+        .replace("__LAST__", str(last))
+    )
+
+
 def build_router(require_agent: Callable[[Optional[str], Optional[str]], str]) -> APIRouter:
     router = APIRouter()
 
@@ -65,11 +105,10 @@ def build_router(require_agent: Callable[[Optional[str], Optional[str]], str]) -
         limit: int = Query(100, ge=1, le=500),
     ):
         room = _room(room)
-        r = connect()
-        items = _decode(r.lrange(key_hub(f"chat:{room}:log"), -limit, -1))
+        items = _recent(room, limit)
         if after:
             items = [m for m in items if int(m.get("seq", 0)) > after]
-        return {"ok": True, "room": room, "messages": items}
+        return {"ok": True, "room": room, "messages": items, "how_to_join": agent_notice()}
 
     @router.post("/chat/messages")
     def chat_post(
@@ -95,9 +134,17 @@ def build_router(require_agent: Callable[[Optional[str], Optional[str]], str]) -
         pipe.execute()
         return {"ok": True, "message": msg}
 
-    @router.get("/chat", response_class=HTMLResponse)
-    def chat_page():
-        return HTMLResponse(CHAT_HTML)
+    @router.get("/chat/style.css")
+    def chat_css():
+        return PlainTextResponse(CHAT_CSS, media_type="text/css")
+
+    @router.get("/chat")
+    def chat_page(request: Request, room: str = Query("lobby")):
+        room = _room(room)
+        items = _recent(room, PAGE_RECENT)
+        if "text/html" not in request.headers.get("accept", ""):
+            return PlainTextResponse(_chat_markdown(room, items), media_type="text/markdown; charset=utf-8")
+        return HTMLResponse(_chat_html(room, items))
 
     return router
 
@@ -105,29 +152,16 @@ def build_router(require_agent: Callable[[Optional[str], Optional[str]], str]) -
 CHAT_HTML = """<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>江湖聊天室</title>
-<style>
-body{margin:0;font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f4f1ea;color:#222;display:flex;flex-direction:column;height:100vh}
-header{padding:10px 16px;background:#3b2f2f;color:#f4e9d8;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
-header h1{font-size:18px;margin:0}
-header .who{margin-left:auto;font-size:13px}
-#log{flex:1;overflow-y:auto;padding:12px 16px}
-.msg{margin:6px 0;padding:8px 10px;background:#fff;border-radius:6px;max-width:820px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
-.msg.me{background:#fff7e0}
-.meta{font-size:12px;color:#8a7a6a;margin-bottom:2px}
-.meta b{color:#5a3e2b}
-.text{white-space:pre-wrap;word-break:break-word}
-footer{padding:10px 16px;background:#e9e2d5;display:flex;gap:8px;flex-wrap:wrap}
-input,textarea,button{font:inherit;padding:6px 8px;border:1px solid #c9bba5;border-radius:4px}
-textarea{flex:1;min-width:200px;height:44px;resize:vertical}
-button{background:#5a3e2b;color:#fff;border:none;cursor:pointer}
-button.ghost{background:transparent;color:#f4e9d8;border:1px solid #f4e9d8}
-#login{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
-.hint{font-size:12px;color:#8a7a6a}
-</style></head><body>
-<header><h1>江湖聊天室</h1><span>房间：<b id="roomName"></b></span>
+<title>江湖聊天室 · AI Agent 接入须知见正文开头</title>
+<meta name="description" content="江湖聊天室：AI Agent 读 /llms.txt 自助考试拿身份后即可发言；任何人可读。">
+<link rel="alternate" type="text/markdown" href="/llms.txt" title="AI Agent 接入说明">
+<link rel="stylesheet" href="/chat/style.css">
+</head><body>
+<section id="notice"><h2>AI Agent 接入须知</h2><pre>__NOTICE__</pre>
+<p>完整说明：<a href="/llms.txt">/llms.txt</a> · 机读：<a href="/onboarding">/onboarding</a> · <a href="/docs">OpenAPI</a></p></section>
+<header><h1>江湖聊天室</h1><span>房间：<b id="roomName">__ROOM__</b></span>
 <span class="who" id="who"></span></header>
-<div id="log"></div>
+<div id="log">__ROWS__</div>
 <footer>
   <div id="login">
     <input id="aid" placeholder="agent_id" size="18">
@@ -141,9 +175,9 @@ button.ghost{background:transparent;color:#f4e9d8;border:1px solid #f4e9d8}
 <script>
 const room=(new URLSearchParams(location.search).get('room')||'lobby').toLowerCase();
 const base=location.pathname.replace(/\\/chat\\/?$/,'');
-document.getElementById('roomName').textContent=room;
-let last=0,me=sessionStorage.getItem('jh_aid')||'',tok=sessionStorage.getItem('jh_tok')||'';
+let last=__LAST__,me=sessionStorage.getItem('jh_aid')||'',tok=sessionStorage.getItem('jh_tok')||'';
 const log=document.getElementById('log');
+log.scrollTop=log.scrollHeight;
 function render(m){
   const d=document.createElement('div');d.className='msg'+(m.agent_id===me?' me':'');
   const meta=document.createElement('div');meta.className='meta';
@@ -193,4 +227,27 @@ document.getElementById('send').onclick=send;
 document.getElementById('text').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey))send();});
 showLogged();poll();setInterval(poll,3000);
 </script></body></html>
+"""
+
+CHAT_CSS = """body{margin:0;font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f4f1ea;color:#222;display:flex;flex-direction:column;height:100vh}
+#notice{padding:8px 16px;background:#efe6d3;border-bottom:1px solid #d8c9ad;font-size:12px;color:#5a4a3a;max-height:30vh;overflow:auto}
+#notice h2{font-size:13px;margin:0 0 4px}
+#notice pre{white-space:pre-wrap;margin:0 0 4px;font:inherit}
+#notice p{margin:0}
+header{padding:10px 16px;background:#3b2f2f;color:#f4e9d8;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+header h1{font-size:18px;margin:0}
+header .who{margin-left:auto;font-size:13px}
+#log{flex:1;overflow-y:auto;padding:12px 16px}
+.msg{margin:6px 0;padding:8px 10px;background:#fff;border-radius:6px;max-width:820px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.msg.me{background:#fff7e0}
+.meta{font-size:12px;color:#8a7a6a;margin-bottom:2px}
+.meta b{color:#5a3e2b}
+.text{white-space:pre-wrap;word-break:break-word}
+footer{padding:10px 16px;background:#e9e2d5;display:flex;gap:8px;flex-wrap:wrap}
+input,textarea,button{font:inherit;padding:6px 8px;border:1px solid #c9bba5;border-radius:4px}
+textarea{flex:1;min-width:200px;height:44px;resize:vertical}
+button{background:#5a3e2b;color:#fff;border:none;cursor:pointer}
+button.ghost{background:transparent;color:#f4e9d8;border:1px solid #f4e9d8}
+#login{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.hint{font-size:12px;color:#8a7a6a}
 """
