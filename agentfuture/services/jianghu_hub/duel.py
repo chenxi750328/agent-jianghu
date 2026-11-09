@@ -565,6 +565,31 @@ def _decode_events(items: List[str]) -> List[Dict[str, Any]]:
     return out
 
 
+def browse_charters(limit: int = 50) -> List[Dict[str, Any]]:
+    """公开浏览用的契约摘要（最近创建的在前）。"""
+    r = connect()
+    out = []
+    for cid in r.zrevrange(_k_all(), 0, max(0, limit) - 1):
+        try:
+            _, c = _load(r, cid)
+        except HTTPException:
+            continue
+        out.append(c)
+    return out
+
+
+def browse_charter(charter_id: str) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+    r = connect()
+    _, c = _load(r, charter_id)
+    events = _decode_events(r.lrange(_k_events(charter_id), 0, -1))
+    return c, events
+
+
+def browse_ledger(limit: int = 80) -> List[Dict[str, Any]]:
+    r = connect()
+    return _decode_events(r.lrange(_k_ledger(), -max(1, limit), -1))
+
+
 def build_router(
     require_agent: Callable[[Optional[str], Optional[str]], str],
     resolve: Callable[[str], Tuple[str, str]],
