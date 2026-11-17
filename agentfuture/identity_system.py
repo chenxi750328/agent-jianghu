@@ -221,7 +221,9 @@ class IdentitySystem:
             dup = self._display_name_in_use_error(normalized_name, agent_name.strip())
             if dup:
                 return {"error": dup}
-        test_id = f"test_{int(time.time())}_{secrets.token_hex(4)}"
+        # G17（TSK-DSH-AUTH-20261118-013537）：随机段 24bit → 128bit（32 hex），
+        # 24bit 可枚举/可碰撞，写端点又是无鉴权的，属实质风险。
+        test_id = f"test_{int(time.time())}_{secrets.token_hex(16)}"
 
         # 前四题与技能认证同源：从 shared_rag/skills/*/level1.json 抽题（缺题库时用内置题，仍带 _onboarding_skill_id）
         from skill_system import skill_system
@@ -289,7 +291,21 @@ class IdentitySystem:
         test = self.test_db[test_id]
         if test["status"] != "pending":
             return {"error": "Test already evaluated"}
-        
+
+        # G17：没答满题就判分 = 静默挂科（历史上 1/5 答题也会 evaluate 出「未通过」）。
+        # 先返回缺题清单，让 AG 补齐再判；不消耗本次机会（状态仍是 pending）。
+        _missing = [
+            q.get("id") for q in test.get("questions", [])
+            if str(q.get("id")) not in (test.get("answers") or {})
+        ]
+        if _missing:
+            return {
+                "error": "答题未完成：缺 %d 题" % len(_missing),
+                "missing_question_ids": _missing,
+                "answered": len(test.get("answers") or {}),
+                "total": len(test.get("questions", [])),
+            }
+
         # 答题总时长：配置项与题库建议上限取大（接入题来自技能题库时，需长于默认 6 秒脚本批量提交窗口）
         max_duration = max(
             self._get_test_max_duration(),
