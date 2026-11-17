@@ -488,9 +488,20 @@ class SkillSystem:
         }
 
     def submit_skill_answer(self, exam_id: str, question_id: str, answer: str) -> bool:
-        """提交技能考试某题答案"""
+        """提交技能考试某题答案。
+
+        只收本卷题目 id；超时卷拒收（G14：无效 qid / 超时作答必须显形，不能静默 200）。
+        """
         db = self._load_exam_db()
         if exam_id not in db or db[exam_id].get("status") != "pending":
+            return False
+        exam = db[exam_id]
+        created_at = float(exam.get("created_at") or 0)
+        limit = float(exam.get("time_limit_seconds") or 180)
+        if time.time() > created_at + limit:
+            return False
+        valid_ids = {q.get("id") for q in exam.get("questions", [])}
+        if question_id not in valid_ids:
             return False
         db[exam_id]["answers"][question_id] = {"answer": answer, "submitted_at": time.time()}
         self._save_exam_db(db)
@@ -516,6 +527,7 @@ class SkillSystem:
         total_score = 0
         max_score = sum(q.get("points", 0) for q in exam.get("questions", []))
         jianghu_correct = False
+        per_question: List[Dict[str, Any]] = []
         for q in exam.get("questions", []):
             ans = exam.get("answers", {}).get(q["id"], {}).get("answer", "")
             pts = 0
@@ -534,12 +546,27 @@ class SkillSystem:
             else:
                 pts = self.score_question_points(q, ans)
             total_score += pts
+            per_question.append(
+                {
+                    "question_id": q.get("id"),
+                    "type": q.get("type") or "text",
+                    "points": q.get("points", 0),
+                    "earned": pts,
+                    "missing": not str(ans or "").strip(),
+                }
+            )
         if not jianghu_correct:
             exam["status"] = "failed"
             exam["reason"] = "jianghu_failed"
             exam["score"] = total_score
             self._save_exam_db(db)
-            return {"passed": False, "reason": "江湖语防作弊题未通过", "score": total_score, "max_score": max_score}
+            return {
+                "passed": False,
+                "reason": "江湖语防作弊题未通过",
+                "score": total_score,
+                "max_score": max_score,
+                "per_question": per_question,
+            }
         threshold = exam.get("pass_threshold", 60)
         passed = (total_score / max_score * 100) >= threshold if max_score else False
         exam["score"] = total_score
@@ -549,7 +576,13 @@ class SkillSystem:
         if passed:
             self.certify(exam["agent_id"], exam["skill_id"], exam["level"])
         self._save_exam_db(db)
-        return {"passed": passed, "score": total_score, "max_score": max_score, "certified": passed}
+        return {
+            "passed": passed,
+            "score": total_score,
+            "max_score": max_score,
+            "certified": passed,
+            "per_question": per_question,
+        }
 
     def certify(self, agent_id: str, skill_id: str, level: int = 1) -> bool:
         """为 Agent 认证某技能等级（1～5）。仅由考试通过后系统自动调用。"""

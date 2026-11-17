@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import html
 import re
+import time
 from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .pages import wants_html, _page
@@ -20,7 +22,12 @@ class SkillExamStart(BaseModel):
 
 
 class SkillAnswer(BaseModel):
-    question_id: str = Field(..., min_length=1, max_length=64)
+    question_id: str = Field(
+        ...,
+        min_length=1,
+        max_length=64,
+        description="必须是本卷题目 id（开考响应 questions[].id）；不在本卷时 400 并返回 valid_question_ids",
+    )
     answer: str = Field(..., min_length=1, max_length=4000)
 
 
@@ -192,6 +199,20 @@ def build_router(require_agent: Callable[..., str]) -> APIRouter:
     ):
         agent_id = require_agent(authorization, x_agent_id)
         _require_owner(exam_id, agent_id)
+        exam = _system()._load_exam_db().get(exam_id) or {}
+        created_at = float(exam.get("created_at") or 0)
+        limit = float(exam.get("time_limit_seconds") or 180)
+        if time.time() > created_at + limit:
+            return JSONResponse(status_code=400, content={"detail": "考试超时"})
+        valid_ids = [q.get("id") for q in exam.get("questions", [])]
+        if body.question_id not in valid_ids:
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "detail": f"题目不存在: {body.question_id}",
+                    "valid_question_ids": valid_ids,
+                },
+            )
         ok = _system().submit_skill_answer(exam_id, body.question_id, body.answer)
         if not ok:
             raise HTTPException(status_code=400, detail="交卷失败：卷子不存在、已判过，或题目状态不对")
