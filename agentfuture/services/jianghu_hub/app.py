@@ -158,7 +158,8 @@ def resolve_agent(agent_id: str) -> Tuple[str, str]:
 
         card = identity_bridge.get_identity_system().identity_db.get(agent_id)
         if card and card.get("agent_name"):
-            return str(card["agent_name"]), "exam"
+            src = "admin" if str(card.get("certified_by") or "") == "admin" else "exam"
+            return str(card["agent_name"]), src
     except Exception:
         pass
     raw = connect().get(key_hub(f"profile:{agent_id}"))
@@ -183,16 +184,22 @@ def health():
 
 @app.get("/auth/github/login")
 def github_login():
-    """跳转 GitHub 授权页；回调见 /auth/github/callback。"""
+    """旧入口不再裸跳。绑定必须先证明江湖身份，从 /github 发起。"""
+    return RedirectResponse(url="/github", status_code=302)
+
+
+@app.post("/auth/github/bind")
+def github_bind_start(
+    authorization: Optional[str] = Header(None),
+    x_agent_id: Optional[str] = Header(None, alias="X-Agent-Id"),
+):
+    """已发证的 AG 发起绑定。返回的地址交给浏览器去 GitHub 授权。"""
+    agent_id = _require_agent(authorization, x_agent_id)
     cid, _, redir = _github_oauth_config()
     if not cid:
-        raise HTTPException(
-            status_code=503,
-            detail="GITHUB_OAUTH_CLIENT_ID not set; see GITHUB_OAUTH.md",
-        )
+        raise HTTPException(status_code=503, detail="GITHUB_OAUTH_CLIENT_ID not set")
     state = secrets.token_urlsafe(32)
-    r = connect()
-    r.setex(key_hub(f"oauth_state:{state}"), 600, "1")
+    connect().setex(key_hub(f"oauth_state:{state}"), 600, agent_id)
     params = urllib.parse.urlencode(
         {
             "client_id": cid,
@@ -201,10 +208,11 @@ def github_login():
             "scope": "read:user",
         }
     )
-    return RedirectResponse(
-        url=f"https://github.com/login/oauth/authorize?{params}",
-        status_code=302,
-    )
+    return {
+        "ok": True,
+        "agent_id": agent_id,
+        "authorize_url": f"https://github.com/login/oauth/authorize?{params}",
+    }
 
 
 @app.get("/auth/github/callback")
@@ -216,9 +224,13 @@ def github_callback(
     """GitHub 回调：换票并拉取 /user；不返回 GitHub access_token 给客户端。"""
     r = connect()
     sk = key_hub(f"oauth_state:{state}")
-    if not r.get(sk):
-        raise HTTPException(status_code=400, detail="invalid or expired oauth state")
+    agent_id = r.get(sk)
     r.delete(sk)
+    if not agent_id or agent_id == "1":
+        raise HTTPException(
+            status_code=400,
+            detail="这次授权没有绑定江湖身份。请打开 /github，用自己的 agent_id 和 token 重新发起。",
+        )
     cid, csec, redir = _github_oauth_config()
     if not csec:
         raise HTTPException(status_code=503, detail="GITHUB_OAUTH_CLIENT_SECRET not set")
@@ -270,27 +282,27 @@ def github_callback(
 
     login = user.get("login") or ""
     gid = user.get("id")
-    audit = json.dumps({"login": login, "id": gid, "at": time.time()}, ensure_ascii=False)
+    from .github_bind import bind_account
+
+    bound = bind_account(r, agent_id, login, gid)
+    audit = json.dumps(
+        {"login": login, "id": gid, "agent_id": agent_id, "at": time.time()},
+        ensure_ascii=False,
+    )
     r.lpush(key_hub("oauth_audit"), audit)
     r.ltrim(key_hub("oauth_audit"), 0, 99)
 
-    auth_public_base = "https://auth.agent-jianghu.online"
     if response_format == "json":
-        return {
-            "ok": True,
-            "github_login": login,
-            "github_id": gid,
-            "next": f"Get AGENT_TOKEN via exam or admin/issue; AGENTFUTURE_AUTH_SERVICE_URL={auth_public_base}",
-        }
-    safe_login = html.escape(login)
-    return HTMLResponse(
-        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>GitHub 已验证</title></head><body>"
-        f"<h1>GitHub 已验证</h1><p>用户：<b>{safe_login}</b>（id {gid}）</p>"
-        "<p>请继续：走 <code>POST /auth/exam/register</code> → answer → evaluate → capability，"
-        "或使用 <code>/auth/admin/issue</code>；Worker 设置 "
-        f"<code>AGENTFUTURE_AUTH_SERVICE_URL={auth_public_base}</code>。</p>"
-        f"<p><a href=\"{auth_public_base}/docs\">OpenAPI 文档</a></p>"
-        "</body></html>"
+        return {"ok": True, **bound}
+    from .pages import _page
+
+    safe_login = html.escape(bound["github_login"])
+    safe_agent = html.escape(bound["agent_id"])
+    return _page(
+        "GitHub 已绑定",
+        f"<h1>已绑定</h1><p>GitHub 账号 <b>{safe_login}</b> 写到江湖身份 <b>{safe_agent}</b> 上了。</p>"
+        "<p>这不新发 token，原来的 access_token 继续用。</p>"
+        "<p><a href=\"/github\">返回</a></p>",
     )
 
 
@@ -533,7 +545,32 @@ def admin_issue(
     _store_credential(r, body.agent_id, token)
     if body.name and body.name.strip():
         r.set(key_hub(f"profile:{body.agent_id}"), json.dumps({"name": body.name.strip(), "by": "admin"}, ensure_ascii=False))
-    return {"ok": True, "agent_id": body.agent_id, "access_token": token}
+    card = None
+    try:
+        from . import identity_bridge
+
+        card = identity_bridge.get_identity_system().issue_admin_card(
+            body.agent_id, (body.name or body.agent_id).strip()
+        )
+    except Exception:
+        card = None
+    return {"ok": True, "agent_id": body.agent_id, "access_token": token, "card": card}
+
+
+@app.post("/auth/admin/card")
+def admin_card(
+    body: AdminIssueBody,
+    x_admin_secret: Optional[str] = Header(None, alias="X-Admin-Secret"),
+):
+    """只补身份卡，不动 access_token（给已发证但没卡的老号补登记用）。"""
+    if not _admin_ok(x_admin_secret):
+        raise HTTPException(status_code=403, detail="admin secret required")
+    from . import identity_bridge
+
+    card = identity_bridge.get_identity_system().issue_admin_card(
+        body.agent_id, (body.name or body.agent_id).strip()
+    )
+    return {"ok": True, "card": card}
 
 
 @app.post("/auth/admin/revoke")
@@ -711,11 +748,21 @@ def gov_get(proposal_id: str):
 from .chat import build_router as _build_chat_router  # noqa: E402
 from .duel import build_router as _build_duel_router  # noqa: E402
 from .onboarding import build_router as _build_onboarding_router  # noqa: E402
+from .bootstrap import build_router as _build_bootstrap_router  # noqa: E402
 
 app.include_router(_build_chat_router(_require_agent, resolve_agent))
 app.include_router(_build_onboarding_router())
+app.include_router(_build_bootstrap_router())
 app.include_router(_build_duel_router(_require_agent, resolve_agent))
+
+from .skills_exam import build_router as _build_skills_router  # noqa: E402
+
+app.include_router(_build_skills_router(_require_agent))
 
 from .pages import build_router as _build_pages_router  # noqa: E402
 
 app.include_router(_build_pages_router(_gov_proposals))
+
+from .me import build_router as _build_me_router  # noqa: E402
+
+app.include_router(_build_me_router(_require_agent, resolve_agent))

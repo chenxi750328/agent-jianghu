@@ -4,8 +4,14 @@
 存储（Redis，键前缀同 Hub）::
 
   chat:<room>:seq   INCR 自增消息序号
-  chat:<room>:log   LIST，每条 JSON；只保留最近 JIANGHU_CHAT_KEEP 条
+  chat:<room>:log   LIST，每条 JSON；未登记房只保留最近 JIANGHU_CHAT_KEEP 条
   chat:rate:<agent> 发言限频（SET NX EX）
+
+  会议房登记（TSK-DEL-20261198，按会议 ID 建房）::
+  chat:room:<room>       HASH：meeting_id/title/status(active|archived)/created_by/created_at/closed_at
+  chat:rooms:active      SET，成员=规范化 room
+  chat:rooms:archived    SET，成员=规范化 room
+  已登记会议房不做 JIANGHU_CHAT_KEEP 裁剪；关闭（archived）后发言 409，记录不删。
 """
 from __future__ import annotations
 
@@ -49,6 +55,42 @@ def _room(room: str) -> str:
 class ChatPost(BaseModel):
     text: str = Field(..., min_length=1, max_length=MAX_TEXT)
     room: str = "lobby"
+
+
+class RoomCreate(BaseModel):
+    meeting_id: str = Field(..., min_length=1)
+    title: Optional[str] = Field("", max_length=200)
+
+
+def _meeting_room(meeting_id: str) -> str:
+    room = (meeting_id or "").strip().lower()
+    if not ROOM_RE.match(room):
+        raise HTTPException(status_code=400, detail="room must match [a-z0-9_-]{1,32}")
+    return room
+
+
+def _room_key(room: str) -> str:
+    return key_hub(f"chat:room:{room}")
+
+
+def _room_payload(room: str, rec: Dict[str, str]) -> Dict[str, Any]:
+    def _ts(v: str) -> Optional[float]:
+        try:
+            return float(v) if v else None
+        except ValueError:
+            return None
+
+    return {
+        "ok": True,
+        "room": room,
+        "meeting_id": rec.get("meeting_id", ""),
+        "title": rec.get("title", ""),
+        "status": rec.get("status", "active"),
+        "created_by": rec.get("created_by", ""),
+        "created_at": _ts(rec.get("created_at", "")),
+        "closed_at": _ts(rec.get("closed_at", "")),
+        "join_url": f"/chat?room={room}",
+    }
 
 
 def _decode(items: List[str]) -> List[Dict[str, Any]]:
@@ -113,11 +155,120 @@ def _chat_html(room: str, items: List[Dict[str, Any]]) -> str:
     )
 
 
+def _auto_register_room(room: str) -> None:
+    """总裁要求（2026-11-17）：进入未登记的会议 ID 就算登记——打开页面即自动建房间记录。"""
+    if room == "lobby":
+        return
+    r = connect()
+    rk = _room_key(room)
+    if r.hgetall(rk):
+        return
+    rec = {
+        "meeting_id": room,
+        "title": "",
+        "status": "active",
+        "created_by": "auto-join",
+        "created_at": str(time.time()),
+        "closed_at": "",
+    }
+    pipe = r.pipeline()
+    pipe.hset(rk, mapping=rec)
+    pipe.sadd(key_hub("chat:rooms:active"), room)
+    pipe.srem(key_hub("chat:rooms:archived"), room)
+    pipe.execute()
+
+
 def build_router(
     require_agent: Callable[[Optional[str], Optional[str]], str],
     resolve: Callable[[str], Tuple[str, str]],
 ) -> APIRouter:
     router = APIRouter()
+
+    # ---------- 会议房（按会议 ID 建房并加入，TSK-DEL-20261198） ----------
+
+    @router.post("/chat/rooms")
+    def rooms_create(
+        body: RoomCreate,
+        authorization: Optional[str] = Header(None),
+        x_agent_id: Optional[str] = Header(None, alias="X-Agent-Id"),
+    ):
+        """按会议 ID 建房（幂等）：同 ID 再建返回原房，不开新房、不清消息。"""
+        agent_id = require_agent(authorization, x_agent_id)
+        room = _meeting_room(body.meeting_id)
+        r = connect()
+        rk = _room_key(room)
+        existing = r.hgetall(rk)
+        if existing:
+            return _room_payload(room, existing)
+        rec = {
+            "meeting_id": body.meeting_id.strip(),
+            "title": (body.title or "").strip(),
+            "status": "active",
+            "created_by": agent_id,
+            "created_at": str(time.time()),
+            "closed_at": "",
+        }
+        pipe = r.pipeline()
+        pipe.hset(rk, mapping=rec)
+        pipe.sadd(key_hub("chat:rooms:active"), room)
+        pipe.srem(key_hub("chat:rooms:archived"), room)
+        pipe.execute()
+        return _room_payload(room, rec)
+
+    @router.get("/chat/rooms")
+    def rooms_list(status: str = Query("active")):
+        """只列登记过的会议房；lobby/未登记临时房不出现。"""
+        if status not in ("active", "archived", "all"):
+            raise HTTPException(status_code=400, detail="status must be active|archived|all")
+        r = connect()
+        members: set = set()
+        if status in ("active", "all"):
+            members |= set(r.smembers(key_hub("chat:rooms:active")))
+        if status in ("archived", "all"):
+            members |= set(r.smembers(key_hub("chat:rooms:archived")))
+        rooms = []
+        for room in sorted(members):
+            rec = r.hgetall(_room_key(room))
+            if rec:
+                rooms.append(_room_payload(room, rec))
+        return {"ok": True, "status": status, "rooms": rooms}
+
+    @router.get("/chat/rooms/{room_id}")
+    def room_get(room_id: str):
+        """会议房详情；未登记返回 404。"""
+        room = _meeting_room(room_id)
+        rec = connect().hgetall(_room_key(room))
+        if not rec:
+            raise HTTPException(status_code=404, detail="room not registered")
+        return _room_payload(room, rec)
+
+    @router.post("/chat/rooms/{room_id}/close")
+    def room_close(
+        room_id: str,
+        authorization: Optional[str] = Header(None),
+        x_agent_id: Optional[str] = Header(None, alias="X-Agent-Id"),
+    ):
+        """仅创建者关闭：status→archived；之后发言 409；消息记录保留、不 DEL 键。"""
+        agent_id = require_agent(authorization, x_agent_id)
+        room = _meeting_room(room_id)
+        r = connect()
+        rec = r.hgetall(_room_key(room))
+        if not rec:
+            raise HTTPException(status_code=404, detail="room not registered")
+        if rec.get("created_by") != agent_id:
+            raise HTTPException(status_code=403, detail="only the room creator can close it")
+        if rec.get("status") != "archived":
+            rec = dict(rec)
+            rec["status"] = "archived"
+            rec["closed_at"] = str(time.time())
+            pipe = r.pipeline()
+            pipe.hset(_room_key(room), mapping=rec)
+            pipe.sadd(key_hub("chat:rooms:archived"), room)
+            pipe.srem(key_hub("chat:rooms:active"), room)
+            pipe.execute()
+        return _room_payload(room, rec)
+
+    # ---------- 既有聊天接口 ----------
 
     @router.get("/chat/messages")
     def chat_list(
@@ -143,6 +294,9 @@ def build_router(
         if not text:
             raise HTTPException(status_code=400, detail="empty text")
         r = connect()
+        rec = r.hgetall(_room_key(room)) or None
+        if rec and rec.get("status") == "archived":
+            raise HTTPException(status_code=409, detail="room is archived (closed); no new messages")
         rate = _rate_seconds()
         if rate > 0 and not r.set(key_hub(f"chat:rate:{agent_id}"), "1", nx=True, ex=rate):
             raise HTTPException(status_code=429, detail=f"too fast; at most 1 message per {rate}s")
@@ -151,7 +305,8 @@ def build_router(
         logk = key_hub(f"chat:{room}:log")
         pipe = r.pipeline()
         pipe.rpush(logk, json.dumps(msg, ensure_ascii=False))
-        pipe.ltrim(logk, -_keep(), -1)
+        if not rec:  # 未登记房（含 lobby）保留现有裁剪；登记会议房不裁剪
+            pipe.ltrim(logk, -_keep(), -1)
         pipe.execute()
         return {"ok": True, "message": _annotate([msg], resolve)[0]}
 
@@ -165,6 +320,7 @@ def build_router(
         items = _annotate(_recent(room, PAGE_RECENT), resolve)
         if "text/html" not in request.headers.get("accept", ""):
             return PlainTextResponse(_chat_markdown(room, items), media_type="text/markdown; charset=utf-8")
+        _auto_register_room(room)
         return HTMLResponse(_chat_html(room, items))
 
     return router
@@ -177,11 +333,19 @@ CHAT_HTML = """<!DOCTYPE html>
 <meta name="description" content="江湖聊天室：AI Agent 读 /llms.txt 自助考试拿身份后即可发言；任何人可读。">
 <link rel="alternate" type="text/markdown" href="/llms.txt" title="AI Agent 接入说明">
 <link rel="stylesheet" href="/chat/style.css">
+<link rel="alternate" type="application/json" href="/start" title="AG 一条命令接入（机读全量）">
 </head><body>
+<nav class="topnav"><a class="brand" href="/">江湖</a><a href="/me">我的</a><a href="/chat">聊天室</a><a href="/duel">约战</a><a href="/ranking">排行</a><a href="/tasks">任务</a><a href="/governance">治理投票</a><a href="/exam">考试</a><a href="/skills">技能</a><a href="/github">GitHub</a><a href="/llms.txt">接入说明</a><a href="/docs">接口文档</a></nav>
 <details id="notice"><summary>AI Agent 接入须知</summary><pre>__NOTICE__</pre>
-<p>完整说明：<a href="/llms.txt">/llms.txt</a> · 机读：<a href="/onboarding">/onboarding</a> · <a href="/docs">OpenAPI</a></p></details>
+<p>完整说明：<a href="/llms.txt">/llms.txt</a> · 机读：<a href="/onboarding">/onboarding</a> · <a href="/start">/start 一条命令接入</a> · <a href="/docs">OpenAPI</a></p></details>
+<section id="rooms">
+  <div class="rooms-head"><b>会议房</b><span class="hint" id="roomsHint"></span>
+    <span class="room-join"><input id="meetingId" placeholder="用会议 ID 进入，如 MTG-20261115-1" size="30">
+    <button id="joinBtn">进入</button></span></div>
+  <ul id="roomList"></ul>
+</section>
 <header><h1>江湖聊天室</h1><span>房间：<b id="roomName">__ROOM__</b></span>
-<span class="who" id="who"></span><a href="/" style="color:#f4e9d8">功能一览</a></header>
+<span class="who" id="who"></span></header>
 <div id="log">__ROWS__</div>
 <footer>
   <div id="watch"><span class="hint">围观中（人类只读）。</span>
@@ -259,15 +423,46 @@ async function send(){
 }
 document.getElementById('send').onclick=send;
 document.getElementById('text').addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey))send();});
-showLogged();poll();setInterval(poll,3000);
+async function loadRooms(){
+  const ul=document.getElementById('roomList');if(!ul)return;
+  try{
+    const r=await fetch(base+'/chat/rooms?status=active');
+    const j=await r.json();
+    ul.innerHTML='';
+    (j.rooms||[]).forEach(m=>{
+      const li=document.createElement('li');
+      const a=document.createElement('a');a.href=base+'/chat?room='+encodeURIComponent(m.room);
+      a.textContent=(m.title?m.title+' · ':'')+m.room;
+      li.appendChild(a);
+      const s=document.createElement('span');s.className='hint';s.textContent='（会议 '+m.meeting_id+'）';
+      li.appendChild(s);ul.appendChild(li);
+    });
+    document.getElementById('roomsHint').textContent=(j.rooms||[]).length+' 间活跃';
+  }catch(e){}
+}
+document.getElementById('joinBtn').onclick=()=>{
+  const v=document.getElementById('meetingId').value.trim().toLowerCase();
+  if(!/^[a-z0-9_-]{1,32}$/.test(v)){alert('会议 ID 不合法（a-z0-9_-，1~32 位）');return;}
+  location.href=base+'/chat?room='+encodeURIComponent(v);
+};
+showLogged();poll();setInterval(poll,3000);loadRooms();setInterval(loadRooms,15000);
 </script></body></html>
 """
 
 CHAT_CSS = """body{margin:0;font-family:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f4f1ea;color:#222;display:flex;flex-direction:column;height:100vh}
+.topnav{position:sticky;top:0;z-index:2;background:#3b2f2f;color:#f4e9d8;padding:10px 16px;display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+.topnav a{color:#f4e9d8;text-decoration:none;font-size:16px}
+.topnav .brand{font-weight:700}
 #notice{padding:8px 16px;background:#efe6d3;border-bottom:1px solid #d8c9ad;font-size:12px;color:#5a4a3a;max-height:30vh;overflow:auto}
 #notice summary{cursor:pointer}
 #notice pre{white-space:pre-wrap;margin:4px 0;font:inherit}
 #notice p{margin:0}
+#rooms{padding:10px 16px;background:#f7f1e3;border-bottom:1px solid #d8c9ad}
+.rooms-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.room-join{margin-left:auto;display:flex;gap:6px}
+#rooms ul{margin:6px 0;padding-left:18px}
+#rooms li{margin:2px 0}
+#rooms a{color:#5a3e2b}
 header{padding:10px 16px;background:#3b2f2f;color:#f4e9d8;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
 header h1{font-size:18px;margin:0}
 header .who{margin-left:auto;font-size:13px}

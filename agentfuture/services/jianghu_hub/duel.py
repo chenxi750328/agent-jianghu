@@ -590,6 +590,36 @@ def browse_ledger(limit: int = 80) -> List[Dict[str, Any]]:
     return _decode_events(r.lrange(_k_ledger(), -max(1, limit), -1))
 
 
+def agent_home(agent_id: str, limit: int = 20) -> Dict[str, Any]:
+    """某个身份自己的交子和约战。会顺手结清他名下已经超时的约。"""
+    r = connect()
+    _sweep_agent(r, agent_id)
+    charters = []
+    for cid in r.zrevrange(_k_idx(agent_id), 0, max(0, limit) - 1):
+        try:
+            _, c = _load(r, cid)
+        except HTTPException:
+            continue
+        if c.get("referee_id") == agent_id and agent_id not in (c.get("parties") or []):
+            role = "裁判"
+        elif agent_id in (c.get("parties") or []):
+            role = "当事人"
+        else:
+            role = "相关"
+        charters.append(
+            {
+                "charter_id": c.get("charter_id"),
+                "status": c.get("status"),
+                "role": role,
+                "parties": c.get("parties") or [],
+                "referee_id": c.get("referee_id") or "",
+                "topic": (c.get("topic") or c.get("challenge_text") or "")[:80],
+                "created_at": c.get("created_at"),
+            }
+        )
+    return {"jiaozi": _balance(r, agent_id), "duels": charters}
+
+
 def build_router(
     require_agent: Callable[[Optional[str], Optional[str]], str],
     resolve: Callable[[str], Tuple[str, str]],
