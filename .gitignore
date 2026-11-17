@@ -34,3 +34,6 @@ optimization_loop.log
 trading_data/
 openapicfg_dem/
 neuromorphic-computing/
+
+# STATUS 由运维监控单独产出，不入库（2026-11-17 总裁指示）
+agentfuture/STATUS.md
