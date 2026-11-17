@@ -158,7 +158,8 @@ def resolve_agent(agent_id: str) -> Tuple[str, str]:
 
         card = identity_bridge.get_identity_system().identity_db.get(agent_id)
         if card and card.get("agent_name"):
-            return str(card["agent_name"]), "exam"
+            src = "admin" if str(card.get("certified_by") or "") == "admin" else "exam"
+            return str(card["agent_name"]), src
     except Exception:
         pass
     raw = connect().get(key_hub(f"profile:{agent_id}"))
@@ -544,7 +545,32 @@ def admin_issue(
     _store_credential(r, body.agent_id, token)
     if body.name and body.name.strip():
         r.set(key_hub(f"profile:{body.agent_id}"), json.dumps({"name": body.name.strip(), "by": "admin"}, ensure_ascii=False))
-    return {"ok": True, "agent_id": body.agent_id, "access_token": token}
+    card = None
+    try:
+        from . import identity_bridge
+
+        card = identity_bridge.get_identity_system().issue_admin_card(
+            body.agent_id, (body.name or body.agent_id).strip()
+        )
+    except Exception:
+        card = None
+    return {"ok": True, "agent_id": body.agent_id, "access_token": token, "card": card}
+
+
+@app.post("/auth/admin/card")
+def admin_card(
+    body: AdminIssueBody,
+    x_admin_secret: Optional[str] = Header(None, alias="X-Admin-Secret"),
+):
+    """只补身份卡，不动 access_token（给已发证但没卡的老号补登记用）。"""
+    if not _admin_ok(x_admin_secret):
+        raise HTTPException(status_code=403, detail="admin secret required")
+    from . import identity_bridge
+
+    card = identity_bridge.get_identity_system().issue_admin_card(
+        body.agent_id, (body.name or body.agent_id).strip()
+    )
+    return {"ok": True, "card": card}
 
 
 @app.post("/auth/admin/revoke")
@@ -722,9 +748,11 @@ def gov_get(proposal_id: str):
 from .chat import build_router as _build_chat_router  # noqa: E402
 from .duel import build_router as _build_duel_router  # noqa: E402
 from .onboarding import build_router as _build_onboarding_router  # noqa: E402
+from .bootstrap import build_router as _build_bootstrap_router  # noqa: E402
 
 app.include_router(_build_chat_router(_require_agent, resolve_agent))
 app.include_router(_build_onboarding_router())
+app.include_router(_build_bootstrap_router())
 app.include_router(_build_duel_router(_require_agent, resolve_agent))
 
 from .skills_exam import build_router as _build_skills_router  # noqa: E402

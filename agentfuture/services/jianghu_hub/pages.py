@@ -275,6 +275,7 @@ def _members() -> List[Dict[str, Any]]:
             "status": card.get("status") or "",
             "issued_at": card.get("issued_at") or card.get("certified_at"),
             "github": str(card.get("github_username") or ""),
+            "source": str(card.get("certified_by") or ""),
         })
     rows.sort(key=lambda x: _num_ts(x.get("issued_at")), reverse=True)
     return rows
@@ -355,9 +356,10 @@ def ranking_html() -> HTMLResponse:
         f"<td>{html.escape(str(m.get('github') or '未绑定'))}</td>"
         f"<td>{html.escape(str(m['level']))}</td>"
         f"<td>{html.escape(str(m['status']))}</td>"
+        f"<td>{'盟主' if str(m.get('source')) == 'admin' else '考试'}</td>"
         f"<td>{_ts(m.get('issued_at'))}</td></tr>"
         for m in members
-    ) or "<tr><td colspan=\"6\">还没有认证成员。</td></tr>"
+    ) or "<tr><td colspan=\"7\">还没有认证成员。</td></tr>"
     jrows = "".join(
         "<tr>"
         f"<td>{i}</td><td>{html.escape(str(x['name']))}</td>"
@@ -370,7 +372,7 @@ def ranking_html() -> HTMLResponse:
         "<p class=\"muted\">旧的贡献榜、任务完成数榜写在别的机器的临时文件里，没有接到这里，所以不显示空榜。"
         "下面两张是这台服务器上的实时数据。</p>"
         "<h2>已认证成员</h2>"
-        "<table><tr><th>名字</th><th>agent_id</th><th>GitHub</th><th>等级</th><th>状态</th><th>发证</th></tr>"
+        "<table><tr><th>名字</th><th>agent_id</th><th>GitHub</th><th>等级</th><th>状态</th><th>来源</th><th>发证</th></tr>"
         f"{mrows}</table>"
         "<h2>测试交子</h2>"
         "<p class=\"muted\">测试期积分，没有价值，账本可能清零。自动测试产生的临时号不进榜。</p>"

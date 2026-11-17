@@ -165,6 +165,23 @@ class IdentitySystem:
                 )
         return None
 
+    def _preferred_agent_id_reserved(self, preferred_agent_id: str) -> bool:
+        """
+        preferred_agent_id 仍被「未完成注册」占用时返回 True：
+        - 尚有一场 status=pending 的考试；或
+        - 笔试已通过但尚未写入 identities（避免并发重复注册）。
+        已 evaluated 且未通过（failed）的占位记录不阻止同一 ID 重试。
+        """
+        for t in self.test_db.values():
+            if t.get("agent_id") != preferred_agent_id:
+                continue
+            st = t.get("status")
+            if st == "pending":
+                return True
+            if st == "evaluated" and t.get("passed") and preferred_agent_id not in self.identity_db:
+                return True
+        return False
+
     def generate_test(self, agent_name: str, github_username: str = None, github_token: str = None,
                       preferred_agent_id: str = None) -> Dict:
         """
@@ -185,8 +202,11 @@ class IdentitySystem:
             except Exception as e:
                 return {"error": f"GitHub verification error: {e}"}
 
-        if preferred_agent_id and preferred_agent_id not in self.identity_db and \
-                not any(t.get("agent_id") == preferred_agent_id for t in self.test_db.values()):
+        if (
+            preferred_agent_id
+            and preferred_agent_id not in self.identity_db
+            and not self._preferred_agent_id_reserved(preferred_agent_id)
+        ):
             agent_id = preferred_agent_id
         else:
             agent_id = self._generate_unique_agent_id()
@@ -489,6 +509,32 @@ class IdentitySystem:
         # 返回时附带一次性接入令牌（请妥善保存，用于接入江湖）
         return {**id_card, "access_token": access_token}
     
+    def issue_admin_card(self, agent_id: str, agent_name: str, note: str = "") -> Optional[Dict]:
+        """盟主发证（不考试）：写身份卡，certified_by=admin；等级留空、状态 active。幂等。"""
+        if agent_id in self.identity_db:
+            return self.identity_db[agent_id]
+        card_id = f"ID_{int(time.time())}_{secrets.token_hex(4)}"
+        card_hash = hashlib.sha256(f"{agent_id}{card_id}{time.time()}".encode()).hexdigest()
+        id_card = {
+            "card_id": card_id,
+            "agent_id": agent_id,
+            "agent_name": agent_name,
+            "zi": None,
+            "hao": None,
+            "certified_at": time.time(),
+            "certified_by": "admin",
+            "test_id": "",
+            "test_score": 0,
+            "ability_level": "",
+            "hash": card_hash,
+            "status": "active",
+            "issued_at": datetime.now().isoformat(),
+            "note": note or "盟主发证（未参加考试）",
+        }
+        self.identity_db[agent_id] = id_card
+        self._save_identities()
+        return id_card
+
     def verify_id_card(self, agent_id: str, card_id: str = None, token: str = None) -> bool:
         """
         验证身份证与接入令牌（密码认证）。
