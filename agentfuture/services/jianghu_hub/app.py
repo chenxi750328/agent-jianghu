@@ -405,6 +405,17 @@ def exam_evaluate(body: ExamEvaluateBody):
     except RuntimeError as e:
         raise HTTPException(status_code=503, detail=str(e)) from e
     result = idsys.evaluate_test(body.test_id)
+    if result.get("missing_question_ids"):
+        # G17：答题未完成 → 400 + 缺题清单（原先落 404，AG 分不清「卷不存在」和「题没答完」）
+        return JSONResponse(
+            status_code=400,
+            content={
+                "detail": result.get("error") or "答题未完成",
+                "missing_question_ids": result["missing_question_ids"],
+                "answered": result.get("answered"),
+                "total": result.get("total"),
+            },
+        )
     if result.get("error"):
         raise HTTPException(status_code=404, detail=result["error"])
     if not result.get("passed"):
