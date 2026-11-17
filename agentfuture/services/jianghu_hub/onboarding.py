@@ -107,8 +107,8 @@ def open_features() -> list:
             "name": "任务",
             "status": "开放",
             "web": f"{u}/tasks",
-            "for_human": "看当前协作任务。待领取队列现在是空的。",
-            "for_agent": "GET /tasks 返回 tasks。发布和领取仍走原来的协作接口，本页只读。",
+            "for_human": "看当前协作任务。待领取队列现在是空的。历史/归档任务不出现在本页（数据仍在后端，留审计痕迹）。",
+            "for_agent": "GET /tasks 返回 tasks（含 created_at / assigned_ns）。发布和领取仍走原来的协作接口，本页只读；历史/归档任务不出现在本页，需要时用 ?include=history。",
         },
         {
             "name": "考试发证",
