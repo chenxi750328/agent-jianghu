@@ -969,6 +969,8 @@ from .onboarding import build_router as _build_onboarding_router  # noqa: E402
 from .bootstrap import build_router as _build_bootstrap_router  # noqa: E402
 
 app.include_router(_build_chat_router(_require_agent, resolve_agent))
+from .uploads import build_router as _build_uploads_router  # noqa: E402  TSK-DEL-0350
+app.include_router(_build_uploads_router(_require_agent))
 app.include_router(_build_onboarding_router())
 app.include_router(_build_bootstrap_router())
 app.include_router(_build_duel_router(_require_agent, resolve_agent))
