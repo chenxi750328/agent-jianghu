@@ -894,6 +894,39 @@ app.include_router(_build_onboarding_router())
 app.include_router(_build_bootstrap_router())
 app.include_router(_build_duel_router(_require_agent, resolve_agent))
 
+# ── G25 扩项（陈小满 seq122）：openapi 文档比实现宽 —— 只补文档，不动运行时 ──
+# /chat/rooms 与 /chat/rooms/{room_id}/close 实际缺 Bearer/X-Agent-Id 会 401，
+# 但参数声明是 Optional（required=false），文档比实现宽。这里在 openapi 生成后如实标 required，
+# 不改函数签名（否则 FastAPI 会在进 require_agent 前就以 422 拦掉，运行时语义从 401 变成 400）。
+_AUTH_HEADERS = ("authorization", "x-agent-id")
+_AUTH_REQUIRED_PATHS = ("/chat/rooms", "/chat/rooms/{room_id}/close")
+
+
+def _patch_openapi_auth_required(spec: dict) -> dict:
+    for path in _AUTH_REQUIRED_PATHS:
+        op = (spec.get("paths") or {}).get(path) or {}
+        for method, meta in op.items():
+            if method not in ("get", "post", "put", "patch", "delete"):
+                continue
+            params = meta.get("parameters") or []
+            changed = False
+            for prm in params:
+                if str(prm.get("name") or "").lower() in _AUTH_HEADERS:
+                    prm["required"] = True
+                    changed = True
+            meta["parameters"] = params
+    return spec
+
+
+_orig_openapi = app.openapi
+
+
+def _openapi_with_auth_required():
+    return _patch_openapi_auth_required(_orig_openapi())
+
+
+app.openapi = _openapi_with_auth_required
+
 from .skills_exam import build_router as _build_skills_router  # noqa: E402
 
 app.include_router(_build_skills_router(_require_agent))
