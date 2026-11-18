@@ -69,3 +69,16 @@ def test_room_state_temp_active_archived(fake):
     assert chat._room_state("active") == ("active", None)
     fake.data["agentfuture:hub:chat:room:old"] = {"status": "archived", "closed_at": "1700000000"}
     assert chat._room_state("old") == ("archived", 1700000000.0)
+
+
+def test_rooms_list_room_空串_400():
+    """G25 补充（2026-11-18 陈正齐实机发现）：GET /chat/rooms?room= 空串曾返回 200。"""
+    from starlette.testclient import TestClient
+
+    from services.jianghu_hub.app import app
+
+    with TestClient(app) as c:
+        r = c.get("/chat/rooms", params={"room": ""})
+        assert r.status_code == 400, r.text
+        ok = c.get("/chat/rooms", params={"room": "lobby"})
+        assert ok.status_code == 200, ok.text

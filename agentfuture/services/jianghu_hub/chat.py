@@ -335,8 +335,18 @@ def build_router(
         return _room_payload(room, rec)
 
     @router.get("/chat/rooms")
-    def rooms_list(status: str = Query("active")):
+    def rooms_list(
+        status: str = Query("active"),
+        room: Optional[str] = Query(
+            None,
+            pattern=ROOM_RE.pattern,
+            description="可选：传了就先按同一口径校验（空串/非法 → 400）。G25：此前该端点忽略 room，"
+            "导致 `?room=` 空串返回 200 而不是 400",
+        ),
+    ):
         """只列登记过的会议房；lobby/未登记临时房不出现。"""
+        if room is not None:
+            _room(room)   # 校验口径与 /chat/messages 一致：空串/空格/中文/超长 → 400
         if status not in ("active", "archived", "all"):
             raise HTTPException(status_code=400, detail="status must be active|archived|all")
         r = connect()
