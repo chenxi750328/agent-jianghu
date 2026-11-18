@@ -17,7 +17,17 @@ def test_patch_has_named_request_body():
     assert ref == "#/components/schemas/DuelCharterPatch"
     sch = spec["components"]["schemas"]["DuelCharterPatch"]
     req = set(sch.get("required") or [])
-    for f in ("parties", "referee_id", "payout", "referee_timeout_sec", "referee_timeout_action"):
+    for f in (
+        "parties",
+        "stakes",
+        "payout",
+        "referee_id",
+        "referee_mode",
+        "referee_accept_required",
+        "referee_timeout_sec",
+        "referee_timeout_action",
+        "verdict_binding",
+    ):
         assert f in req, f
         assert f in sch["properties"], f
 
