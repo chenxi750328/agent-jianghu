@@ -388,12 +388,12 @@ class IdentitySystem:
         test["onboarding_skills_passed"] = list(dict.fromkeys(passed_skills_order))
 
         test["score"] = total_score
-        # G18：及格线外显（register/evaluate 都返回），改这里一处即全局生效
-        threshold = PASS_THRESHOLD
+        # G18：及格线外显，口径必须与判卷一致 —— pass_threshold 取【绝对分】= 满分 × 60%，
+        # 于是 score >= pass_threshold ⇔ 百分比达标（q5 另为「必须答对」项，见 passed 判定）。
         pct = (total_score / max_score * 100) if max_score else 0.0
-        # 百分制 60 分及格且必须答对江湖语题 q5（题库抽题后总分可能≠100）
-        test["passed"] = (pct >= threshold) and q5_correct
-        test["pass_threshold"] = threshold
+        test["passed"] = (pct >= PASS_THRESHOLD) and q5_correct
+        test["pass_threshold"] = round(max_score * PASS_THRESHOLD / 100.0, 2) if max_score else 0.0
+        test["pass_threshold_pct"] = PASS_THRESHOLD
         test["max_score_recorded"] = max_score
         test["status"] = "evaluated"
         test["evaluated_at"] = time.time()
@@ -404,7 +404,8 @@ class IdentitySystem:
             "test_id": test_id,
             "score": total_score,
             "max_score": max_score,
-            "pass_threshold": test.get("pass_threshold", PASS_THRESHOLD),
+            "pass_threshold": test.get("pass_threshold"),
+            "pass_threshold_pct": PASS_THRESHOLD,
             "percentage": round(pct, 1),
             "passed": test["passed"],
             "percentage": (total_score / max_score) * 100

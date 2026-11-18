@@ -16,6 +16,13 @@ def test_pass_threshold_single_source():
     assert identity_system.PASS_THRESHOLD == 60.0
 
 
+def test_pass_threshold_is_absolute_points():
+    """pass_threshold 必须是绝对分（满分×60%），才能与判卷口径 score>=pass_threshold 对齐。"""
+    assert app_mod._pass_threshold(175) == 105.0
+    assert app_mod._pass_threshold(0) == 0.0
+    assert app_mod._pass_threshold_pct() == 60.0
+
+
 def test_openapi_exposes_exam_schemas():
     spec = TestClient(app_mod.app).get("/openapi.json").json()
     schemas = spec["components"]["schemas"]
@@ -24,10 +31,17 @@ def test_openapi_exposes_exam_schemas():
     assert "pass_threshold" in schemas["ExamEvaluateOut"]["properties"]
     assert "percentage" in schemas["ExamEvaluateOut"]["properties"]
     paths = spec["paths"]
-    for p in (
-        "/auth/exam/register",
-        "/auth/exam/answer",
-        "/auth/exam/evaluate",
-        "/auth/exam/capability",
+    for p, m in (
+        ("/auth/exam/register", "post"),
+        ("/auth/exam/answer", "post"),
+        ("/auth/exam/evaluate", "post"),
+        ("/auth/exam/submit", "post"),
+        ("/auth/exam/capability", "post"),
+        ("/auth/exam/challenge", "get"),
     ):
-        assert "200" in paths[p]["post"]["responses"], p
+        resp = paths[p][m]["responses"]
+        assert "200" in resp, p
+        # schema 不能是空 {}：model 引用应落到 components.schemas
+        content = resp["200"].get("content") or {}
+        schema = (content.get("application/json") or {}).get("schema") or {}
+        assert schema.get("$ref") or schema.get("properties"), (p, schema)
