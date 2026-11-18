@@ -732,9 +732,14 @@ def admin_revoke(
 
 
 class ProposalCreate(BaseModel):
-    title: str = Field(..., min_length=1)
-    options: List[str] = Field(..., min_length=2)
-    closes_at: float = Field(..., description="Unix 时间戳，过期后不可投票")
+    # G30（TSK-DSH-GOV-20261118-170145）
+    title: str = Field(..., min_length=1, max_length=200, description="提案标题，≤200 字")
+    options: List[str] = Field(..., min_length=2, max_items=20, description="选项，2–20 个")
+    closes_at: float = Field(
+        ...,
+        description="投票截止时间：**秒级** Unix 时间戳；允许范围 [now-60, now+365d]；"
+        "毫秒（>1e11）或过去时 → 400。openapi 的 minimum/maximum 由服务在生成 schema 时按当前时间注入",
+    )
     creator_id: str
 
 
@@ -799,20 +804,50 @@ def gov_create_proposal(
     voter = _require_agent(authorization, x_agent_id)
     if voter != body.creator_id:
         raise HTTPException(status_code=403, detail="creator_id must match authenticated agent")
+
+    # G30：closes_at 范围校验（此前无任何界，毫秒值可造出 5.7 万年后关闭的提案、过去值造出出生即 closed）
+    now = time.time()
+    _min_ok = now - 60
+    _max_ok = now + 365 * 86400
+    closes = float(body.closes_at)
+    if closes > 1e11:
+        raise HTTPException(
+            status_code=400,
+            detail="closes_at looks like milliseconds (got=%.0f, expected seconds ≈ %.0f)" % (closes, closes / 1000.0),
+        )
+    if closes < _min_ok:
+        raise HTTPException(
+            status_code=400,
+            detail="closes_at is in the past (now=%.0f, got=%.0f)" % (now, closes),
+        )
+    if closes > _max_ok:
+        raise HTTPException(
+            status_code=400,
+            detail="closes_at too far in the future (now=%.0f, got=%.0f, max=%.0f, max_days=365)"
+            % (now, closes, _max_ok),
+        )
+
     r = connect()
     pid = f"p{int(time.time() * 1000)}"
     payload = {
         "id": pid,
         "title": body.title,
         "options": json.dumps(body.options, ensure_ascii=False),
-        "closes_at": body.closes_at,
+        "closes_at": closes,
         "creator_id": body.creator_id,
-        "created_at": time.time(),
+        "created_at": now,
         "status": "open",
     }
     r.hset(key_hub(f"proposal:{pid}"), mapping=payload)
     r.zadd(key_hub("gov:index"), {pid: payload["created_at"]})
-    return {"ok": True, "proposal_id": pid}
+    # G30：POST 200 回显关闭时间/状态/创建者（此前只回 proposal_id，客户端无法确认落库值）
+    return {
+        "ok": True,
+        "proposal_id": pid,
+        "closes_at": closes,
+        "status": "open",
+        "creator_id": body.creator_id,
+    }
 
 
 def _gov_proposals(limit: int = 50) -> List[Dict[str, Any]]:
@@ -997,11 +1032,47 @@ def _patch_openapi_auth_required(spec: dict) -> dict:
     return spec
 
 
+def _patch_gov_spec(spec: Dict[str, Any]) -> Dict[str, Any]:
+    """G30（TSK-DSH-GOV-20261118-170145）：治理接口 schema 补齐。
+
+    closes_at 的允许范围是「相对当前时间」的，静态 Field(ge/le) 表达不了，
+    故在生成 openapi 时按当前时间注入 minimum/maximum + 描述（每次请求 schema 都会刷新）。
+    P1 同批：title maxLength / options maxItems / POST·vote 补 400-401-403 / 双头 required=true。
+    """
+    try:
+        now = time.time()
+        props = spec["components"]["schemas"]["ProposalCreate"]["properties"]
+        ca = props["closes_at"]
+        ca["minimum"] = int(now - 60)
+        ca["maximum"] = int(now + 365 * 86400)
+        ca["description"] = ("秒级 Unix 时间戳；允许范围 [now-60, now+365d]；"
+                             "毫秒（>1e11）或过去时 → 400")
+        props["title"]["maxLength"] = 200
+        props["title"]["description"] = "提案标题，≤200 字"
+        props["options"]["maxItems"] = 20
+        props["options"]["description"] = "选项，2–20 个"
+        for path, method in (("/governance/proposals", "post"),
+                             ("/governance/proposals/{proposal_id}/vote", "post")):
+            op = (spec.get("paths", {}).get(path) or {}).get(method)
+            if not op:
+                continue
+            resp = op.setdefault("responses", {})
+            resp.setdefault("400", {"description": "请求非法（closes_at 越界/已关闭/选项越界）"})
+            resp.setdefault("401", {"description": "缺少或非法 access_token"})
+            resp.setdefault("403", {"description": "creator_id 与鉴权身份不一致"})
+            for prm in op.get("parameters") or []:
+                if prm.get("in") == "header":
+                    prm["required"] = True
+    except Exception:
+        pass
+    return spec
+
+
 _orig_openapi = app.openapi
 
 
 def _openapi_with_auth_required():
-    return _patch_duel_patch_spec(_patch_openapi_auth_required(_orig_openapi()))
+    return _patch_gov_spec(_patch_duel_patch_spec(_patch_openapi_auth_required(_orig_openapi())))
 
 
 app.openapi = _openapi_with_auth_required
