@@ -27,6 +27,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Body, Header, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
 
 from ._redis import connect, key_hub
 
@@ -52,6 +53,93 @@ def _faucet_amount() -> int:
 
 def _min_timeout() -> int:
     return int(os.getenv("JIANGHU_DUEL_MIN_TIMEOUT_SEC", "60"))
+
+
+class _DuelIn(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class DuelStakesIn(_DuelIn):
+    subject_id: str = Field(..., description="参与方或裁判的 agent_id")
+    amount: int = Field(..., ge=1, description="正整数（交子）")
+    asset: Optional[str] = Field(None, description="仅支持默认交子资产")
+
+
+class DuelPayoutLineIn(_DuelIn):
+    from_agent: str = Field(..., alias="from", description="付款方：必须在 stakes 里有押注")
+    to: str = Field(..., description="收款方：参与方或裁判")
+    amount: Optional[int] = Field(None, ge=1, description="正整数；与 remainder 二选一")
+    remainder: Optional[bool] = Field(None, description="true=剩余全部；与 amount 二选一")
+
+
+class DuelPayoutIn(_DuelIn):
+    win_a: List[DuelPayoutLineIn]
+    win_b: List[DuelPayoutLineIn]
+    draw: List[DuelPayoutLineIn]
+    invalid: List[DuelPayoutLineIn]
+    on_timeout: List[DuelPayoutLineIn]
+
+
+class DuelRefereeFeeIn(_DuelIn):
+    amount: int = Field(0, ge=0)
+    pay_when: str = Field("on_verdict", pattern="^on_verdict$")
+    from_agent: Optional[str] = Field(None, alias="from", description="必须是参与方")
+
+
+class DuelCharterPatch(_DuelIn):
+    """PATCH /duel/charters/{charter_id} 请求体。
+
+    整体替换语义：draft 内可变字段必须全量提交，未传字段视为清空；
+    accepts 会在修订成功后被清空（这是预期行为，不是「对方撤回」）。
+    """
+
+    parties: List[str] = Field(..., min_length=2, max_length=2, description="恰好 2 个且互不相同；PATCH 不允许修改")
+    referee_id: str = Field(..., description="裁判 agent_id，不能是参与方")
+    # PATCH 是整体替换语义 ⇒ 可变字段按「全量提交」标必填（服务端缺省值仍可回落，见 description）
+    referee_mode: str = Field(..., enum=list(REFEREE_MODES), description="缺省回落到 third_agent")
+    referee_accept_required: bool = Field(..., description="缺省回落到 true")
+    stakes: List[DuelStakesIn] = Field(..., description="缺省回落到 []（无押注）")
+    payout: DuelPayoutIn
+    referee_timeout_sec: int = Field(..., ge=1, le=MAX_TIMEOUT_SEC, description="超时秒数（受服务端下限约束）")
+    referee_timeout_action: str = Field(..., enum=list(TIMEOUT_ACTIONS))
+    replace_referee_chain: Optional[List[str]] = Field(None, description="referee_timeout_action=replace_referee 时必填")
+    verdict_binding: str = Field(..., enum=list(BINDINGS), description="缺省回落到 referee_final")
+    appeal_window_sec: Optional[int] = Field(None, ge=1, description="verdict_binding=appeal_then_final 时必填")
+    appeal_escalation: Optional[str] = Field(None, description="verdict_binding=appeal_then_final 时必填")
+    referee_fee: Optional[DuelRefereeFeeIn] = None
+    offer_timeout_sec: int = Field(86400, ge=1, le=MAX_TIMEOUT_SEC)
+    artifact_visibility: Optional[str] = Field(None, enum=list(VISIBILITY))
+    reuse_policy: Optional[str] = None
+    timeouts: Optional[str] = None
+
+
+class DuelCharterOut(_DuelIn):
+    """约战契约对象（PATCH 200 与 GET 同形）。"""
+
+    id: Optional[str] = None
+    status: Optional[str] = None
+    parties: Optional[List[str]] = None
+    referee_id: Optional[str] = None
+    referee_mode: Optional[str] = None
+    referee_accept_required: Optional[bool] = None
+    referee_timeout_sec: Optional[int] = None
+    referee_timeout_action: Optional[str] = None
+    stakes: Optional[List[Dict[str, Any]]] = None
+    payout: Optional[Dict[str, Any]] = None
+    verdict_binding: Optional[str] = None
+    appeal_window_sec: Optional[int] = None
+    appeal_escalation: Optional[str] = None
+    referee_fee: Optional[Dict[str, Any]] = None
+    offer_timeout_sec: Optional[int] = None
+    revision: Optional[int] = None
+    accepts: Optional[List[str]] = None
+    accept_times: Optional[Dict[str, Any]] = None
+    created_at: Optional[float] = None
+    updated_at: Optional[float] = None
+    sealed_at: Optional[float] = None
+    activated_at: Optional[float] = None
+    referee_deadline_at: Optional[float] = None
+    locked_stakes: Optional[Dict[str, Any]] = None
 
 
 def _k_charter(cid: str) -> str:

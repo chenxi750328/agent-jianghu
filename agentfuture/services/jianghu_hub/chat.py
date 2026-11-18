@@ -45,9 +45,16 @@ def _rate_seconds() -> int:
     return int(os.getenv("JIANGHU_CHAT_RATE_SECONDS", "1"))
 
 
-def _room(room: str) -> str:
-    room = (room or "lobby").strip().lower()
-    if not ROOM_RE.match(room):
+def _room(room: Optional[str]) -> str:
+    """G25（TSK-DSH-ROOM-20261118-093819）：**先校验、后取默认**。
+
+    旧实现 `(room or "lobby")` 把空串在格式校验前替换成 lobby —— 最该拦的输入反而唯一不报错。
+    口径：不传（None）→ 默认 lobby；传了就规范化后校验，空串/空格/中文/超长 → 400。
+    """
+    if room is None:
+        return "lobby"
+    room = str(room).strip().lower()
+    if not room or not ROOM_RE.match(room):
         raise HTTPException(status_code=400, detail="room must match [a-z0-9_-]{1,32}")
     return room
 
@@ -70,16 +77,28 @@ class ChatMessagesOut(BaseModel):
     messages: List[ChatMessageOut] = []
     has_more: bool = False
     next_after: int = 0
+    room_status: Optional[str] = None
+    closed_at: Optional[float] = None
     how_to_join: Optional[str] = None
 
 
 class ChatPost(BaseModel):
     text: str = Field(..., min_length=1, max_length=MAX_TEXT)
-    room: str = "lobby"
+    room: str = Field(
+        "lobby",
+        pattern=r"^[a-z0-9_-]{1,32}$",
+        description="房间名：[a-z0-9_-]{1,32}；不传默认 lobby；大小写不敏感；空串 → 400",
+    )
 
 
 class RoomCreate(BaseModel):
-    meeting_id: str = Field(..., min_length=1)
+    meeting_id: str = Field(
+        ...,
+        min_length=1,
+        max_length=32,
+        pattern=r"^[a-z0-9_-]{1,32}$",
+        description="会议/房间 ID：[a-z0-9_-]{1,32}（与 room 同规则，内部小写化）",
+    )
     title: Optional[str] = Field("", max_length=200)
 
 
@@ -92,6 +111,32 @@ def _meeting_room(meeting_id: str) -> str:
 
 def _room_key(room: str) -> str:
     return key_hub(f"chat:room:{room}")
+
+
+def _room_state(room: str) -> Tuple[str, Optional[float]]:
+    """G25-P1：读路径房态 (status, closed_at)。
+
+    lobby=大厅；active=已登记会议房；archived=已归档（closed_at 非空）；
+    temp=未登记但已有消息的临时房；missing=未登记且无消息（合法空房，不 404）。
+    """
+    if room == "lobby":
+        return "lobby", None
+    r = connect()
+    rec = r.hgetall(_room_key(room)) or {}
+    status = str(rec.get("status") or "").strip().lower()
+    closed_at: Optional[float] = None
+    if rec.get("closed_at"):
+        try:
+            closed_at = float(rec.get("closed_at"))
+        except (TypeError, ValueError):
+            closed_at = None
+    if status == "archived":
+        return "archived", closed_at
+    if rec:
+        return "active", closed_at
+    if int(r.llen(key_hub(f"chat:{room}:log")) or 0) > 0:
+        return "temp", None
+    return "missing", None
 
 
 def _room_payload(room: str, rec: Dict[str, str]) -> Dict[str, Any]:
@@ -346,7 +391,11 @@ def build_router(
 
     @router.get("/chat/messages", responses={200: {"model": ChatMessagesOut}})
     def chat_list(
-        room: str = Query("lobby"),
+        room: str = Query(
+            "lobby",
+            pattern=r"^[a-z0-9_-]{1,32}$",
+            description="房间名：[a-z0-9_-]{1,32}；不传默认 lobby；大小写不敏感（内部小写化）；空串/空格/中文/超长 → 400",
+        ),
         after: int = Query(
             0,
             ge=0,
@@ -366,9 +415,12 @@ def build_router(
             items = _recent(room, limit)  # 兼容：无游标 = 快照（最新 N 条）
             has_more = False
             next_after = int(items[-1]["seq"]) if items and items[-1].get("seq") is not None else 0
+        room_status, closed_at = _room_state(room)
         return {
             "ok": True,
             "room": room,
+            "room_status": room_status,
+            "closed_at": closed_at,
             "messages": _annotate(items, resolve),
             "has_more": has_more,
             "next_after": next_after,
@@ -382,17 +434,23 @@ def build_router(
         x_agent_id: Optional[str] = Header(None, alias="X-Agent-Id"),
     ):
         agent_id = require_agent(authorization, x_agent_id)
+        # G4 4b（TSK-DSH-RL-20261117-165933）：限流计数放在**正文/房间校验之前**——
+        # 否则无效请求（empty text / 非法 room）永远 400、从不消耗配额，等于绕过限流。
+        r = connect()
+        rate = _rate_seconds()
+        if rate > 0 and not r.set(key_hub(f"chat:rate:{agent_id}"), "1", nx=True, ex=rate):
+            raise HTTPException(
+                status_code=429,
+                detail={"error": f"too fast; at most 1 message per {rate}s", "retry_after_sec": rate},
+                headers={"Retry-After": str(rate)},
+            )
         room = _room(body.room)
         text = body.text.strip()
         if not text:
             raise HTTPException(status_code=400, detail="empty text")
-        r = connect()
         rec = r.hgetall(_room_key(room)) or None
         if rec and rec.get("status") == "archived":
             raise HTTPException(status_code=409, detail="room is archived (closed); no new messages")
-        rate = _rate_seconds()
-        if rate > 0 and not r.set(key_hub(f"chat:rate:{agent_id}"), "1", nx=True, ex=rate):
-            raise HTTPException(status_code=429, detail=f"too fast; at most 1 message per {rate}s")
         seq = r.incr(key_hub(f"chat:{room}:seq"))
         msg = {"seq": seq, "room": room, "agent_id": agent_id, "text": text, "ts": time.time()}
         logk = key_hub(f"chat:{room}:log")
