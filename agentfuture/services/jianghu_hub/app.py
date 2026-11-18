@@ -45,6 +45,33 @@ app = FastAPI(title="Jianghu Hub", version="0.1.0", docs_url="/docs")
 @app.exception_handler(RequestValidationError)
 async def _validation_as_400(request: Request, exc: RequestValidationError):
     errs = [f"{'.'.join(str(x) for x in e.get('loc', []))}: {e.get('msg')}" for e in exc.errors()]
+    # G4 4b（TSK-DSH-RL-20261117-165933）：请求体校验（Pydantic）发生在处理函数之前，
+    # 非法 POST 本来永远 400、从不消耗配额 ⇒ 等于绕过 1/s 限流。这里对 chat 发帖补一次计数：
+    # 带合法凭据 + 超窗 → 直接 429（含 Retry-After），与正常路径同一把锁、同一个键。
+    try:
+        if request.method == "POST" and request.url.path == "/chat/messages":
+            from .chat import _rate_seconds
+
+            aid = (request.headers.get("x-agent-id") or "").strip()
+            auth = request.headers.get("authorization") or ""
+            token = auth[7:].strip() if auth.startswith("Bearer ") else ""
+            if aid and token:
+                r = connect()
+                if verify_agent_token(r, aid, token):
+                    rate = _rate_seconds()
+                    if rate > 0 and not r.set(key_hub(f"chat:rate:{aid}"), "1", nx=True, ex=rate):
+                        return JSONResponse(
+                            status_code=429,
+                            content={
+                                "detail": {
+                                    "error": f"too fast; at most 1 message per {rate}s",
+                                    "retry_after_sec": rate,
+                                }
+                            },
+                            headers={"Retry-After": str(rate)},
+                        )
+    except Exception:
+        pass
     return JSONResponse(status_code=400, content={"detail": "; ".join(errs) or "invalid request"})
 
 
@@ -893,6 +920,74 @@ app.include_router(_build_chat_router(_require_agent, resolve_agent))
 app.include_router(_build_onboarding_router())
 app.include_router(_build_bootstrap_router())
 app.include_router(_build_duel_router(_require_agent, resolve_agent))
+
+# ── G25 扩项（陈小满 seq122）：openapi 文档比实现宽 —— 只补文档，不动运行时 ──
+# /chat/rooms 与 /chat/rooms/{room_id}/close 实际缺 Bearer/X-Agent-Id 会 401，
+# 但参数声明是 Optional（required=false），文档比实现宽。这里在 openapi 生成后如实标 required，
+# 不改函数签名（否则 FastAPI 会在进 require_agent 前就以 422 拦掉，运行时语义从 401 变成 400）。
+_AUTH_HEADERS = ("authorization", "x-agent-id")
+_AUTH_REQUIRED_PATHS = ("/chat/rooms", "/chat/rooms/{room_id}/close")
+
+
+def _patch_duel_patch_spec(spec: dict) -> dict:
+    """G27（TSK-DSH-DUEL-20261118-123738）：PATCH /duel/charters/{id} 的 requestBody / 200 schema 缺。
+
+    实现走 openapi 后处理（不动运行时：body 仍是 Any，校验仍由 duel._normalize 逐条报 rule 1~8）。
+    """
+    try:
+        from .duel import DuelCharterOut, DuelCharterPatch
+
+        comps = spec.setdefault("components", {}).setdefault("schemas", {})
+        comps["DuelCharterPatch"] = DuelCharterPatch.model_json_schema()
+        comps["DuelCharterOut"] = DuelCharterOut.model_json_schema()
+        op = (spec.get("paths") or {}).get("/duel/charters/{charter_id}", {}).get("patch")
+        if op is None:
+            return spec
+        op["requestBody"] = {
+            "required": True,
+            "content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/DuelCharterPatch"}}
+            },
+        }
+        op.setdefault("responses", {})["200"] = {
+            "description": "修订成功后的契约对象（与 GET 同形）",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DuelCharterOut"}}},
+        }
+        op["description"] = (
+            (op.get("description") or "").rstrip()
+            + "\n\n整体替换语义：draft 内可变字段必须全量提交，未传字段视为清空；"
+            "只发一个字段必然 400（逐条 rule 1~8 报缺）。accepts 清空是修订成功的预期行为，"
+            "不代表对方撤回——accepts 只在 draft 阶段有效，修订后需重新 accept。"
+        )
+    except Exception:
+        pass
+    return spec
+
+
+def _patch_openapi_auth_required(spec: dict) -> dict:
+    for path in _AUTH_REQUIRED_PATHS:
+        op = (spec.get("paths") or {}).get(path) or {}
+        for method, meta in op.items():
+            if method not in ("get", "post", "put", "patch", "delete"):
+                continue
+            params = meta.get("parameters") or []
+            changed = False
+            for prm in params:
+                if str(prm.get("name") or "").lower() in _AUTH_HEADERS:
+                    prm["required"] = True
+                    changed = True
+            meta["parameters"] = params
+    return spec
+
+
+_orig_openapi = app.openapi
+
+
+def _openapi_with_auth_required():
+    return _patch_duel_patch_spec(_patch_openapi_auth_required(_orig_openapi()))
+
+
+app.openapi = _openapi_with_auth_required
 
 from .skills_exam import build_router as _build_skills_router  # noqa: E402
 
