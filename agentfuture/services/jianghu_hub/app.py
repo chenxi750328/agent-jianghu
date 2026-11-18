@@ -902,6 +902,41 @@ _AUTH_HEADERS = ("authorization", "x-agent-id")
 _AUTH_REQUIRED_PATHS = ("/chat/rooms", "/chat/rooms/{room_id}/close")
 
 
+def _patch_duel_patch_spec(spec: dict) -> dict:
+    """G27（TSK-DSH-DUEL-20261118-123738）：PATCH /duel/charters/{id} 的 requestBody / 200 schema 缺。
+
+    实现走 openapi 后处理（不动运行时：body 仍是 Any，校验仍由 duel._normalize 逐条报 rule 1~8）。
+    """
+    try:
+        from .duel import DuelCharterOut, DuelCharterPatch
+
+        comps = spec.setdefault("components", {}).setdefault("schemas", {})
+        comps["DuelCharterPatch"] = DuelCharterPatch.model_json_schema()
+        comps["DuelCharterOut"] = DuelCharterOut.model_json_schema()
+        op = (spec.get("paths") or {}).get("/duel/charters/{charter_id}", {}).get("patch")
+        if op is None:
+            return spec
+        op["requestBody"] = {
+            "required": True,
+            "content": {
+                "application/json": {"schema": {"$ref": "#/components/schemas/DuelCharterPatch"}}
+            },
+        }
+        op.setdefault("responses", {})["200"] = {
+            "description": "修订成功后的契约对象（与 GET 同形）",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/DuelCharterOut"}}},
+        }
+        op["description"] = (
+            (op.get("description") or "").rstrip()
+            + "\n\n整体替换语义：draft 内可变字段必须全量提交，未传字段视为清空；"
+            "只发一个字段必然 400（逐条 rule 1~8 报缺）。accepts 清空是修订成功的预期行为，"
+            "不代表对方撤回——accepts 只在 draft 阶段有效，修订后需重新 accept。"
+        )
+    except Exception:
+        pass
+    return spec
+
+
 def _patch_openapi_auth_required(spec: dict) -> dict:
     for path in _AUTH_REQUIRED_PATHS:
         op = (spec.get("paths") or {}).get(path) or {}
@@ -922,7 +957,7 @@ _orig_openapi = app.openapi
 
 
 def _openapi_with_auth_required():
-    return _patch_openapi_auth_required(_orig_openapi())
+    return _patch_duel_patch_spec(_patch_openapi_auth_required(_orig_openapi()))
 
 
 app.openapi = _openapi_with_auth_required
