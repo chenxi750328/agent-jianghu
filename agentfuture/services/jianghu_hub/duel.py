@@ -23,6 +23,7 @@ import copy
 import json
 import os
 import secrets
+import sys
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -36,6 +37,8 @@ VERDICTS = ("win_a", "win_b", "draw", "invalid")
 PAYOUT_KEYS = VERDICTS + ("on_timeout",)
 REFEREE_MODES = ("third_agent", "none_party_attest", "jianghu_vote", "llm_service")
 TIMEOUT_ACTIONS = ("refund_stakes", "replace_referee", "escalate_r3")
+# G8-P1：裁判截止前 600s 预警（只提醒一次；超时窗口 ≤600s 时不提醒，避免刚 sealed 就喊）
+WARN_LEAD_SEC = 600
 BINDINGS = ("referee_final", "appeal_then_final")
 VISIBILITY = ("none", "mutual", "public_after_T", "judge_only")
 TERMINAL = ("rejected", "expired", "aborted", "settled", "timed_out")
@@ -580,6 +583,71 @@ def _timeout_plan(c: Dict[str, Any], now: float) -> Optional[_Plan]:
     return None
 
 
+def _warn_plan(c: Dict[str, Any], now: float) -> Optional["_Plan"]:
+    """G8-P1：裁判截止前 WARN_LEAD_SEC 秒返回一条「预警」迁移，否则 None。
+
+    - 只在 sealed/active 且已 sealed 的契约上生效
+    - referee_timeout_sec <= WARN_LEAD_SEC 时不预警（窗口太短，刚 sealed 就该超时了）
+    - 打 referee_warned_at 标记 ⇒ 同一契约只提醒一次（跨进程靠 CAS 保证）
+    """
+    if c.get("status") not in ("sealed", "active"):
+        return None
+    sealed = c.get("sealed_at")
+    if not sealed:
+        return None
+    try:
+        timeout = float(c.get("referee_timeout_sec") or 0)
+    except (TypeError, ValueError):
+        return None
+    if timeout <= WARN_LEAD_SEC:
+        return None
+    deadline = float(sealed) + timeout
+    warn_at = deadline - WARN_LEAD_SEC
+    if now < warn_at or now >= deadline:
+        return None
+    if c.get("referee_warned_at"):
+        return None
+    plan = _Plan(c)
+    c["referee_warned_at"] = now
+    c["updated_at"] = now
+    plan.event(
+        "referee_warn",
+        SYSTEM_ACTOR,
+        {"deadline_at": deadline, "remaining_sec": int(deadline - now), "lead_sec": WARN_LEAD_SEC},
+    )
+    return plan
+
+
+def _warn_sweeper(interval: float = 60.0) -> None:
+    """G8-P1 定时点：每 interval 秒扫一遍契约，借 _load 的惰性逻辑把到点预警发出去。
+
+    跨进程安全：预警靠 referee_warned_at + CAS 去重，多个 worker 同时扫也只发一条。
+    """
+    while True:
+        try:
+            r = connect()
+            for cid in r.zrevrange(_k_all(), 0, 1999):
+                try:
+                    _load(r, cid)
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        time.sleep(interval)
+
+
+def _start_warn_sweeper() -> None:
+    try:
+        if os.getenv("JIANGHU_DUEL_WARN_SWEEP", "1") == "0":
+            return
+        if "pytest" in sys.modules:      # 单测不起线程
+            return
+        import threading
+        threading.Thread(target=_warn_sweeper, name="duel-warn-sweeper", daemon=True).start()
+    except Exception:
+        pass
+
+
 def _present(c: Dict[str, Any]) -> Dict[str, Any]:
     """G8（TSK-DSH-DL-20261117-181033）：外显裁判截止时间 = sealed_at + referee_timeout_sec。
 
@@ -623,9 +691,24 @@ def _load(r: Any, cid: str) -> Tuple[str, Dict[str, Any]]:
         if raw is None:
             raise HTTPException(status_code=404, detail="charter not found")
         c = json.loads(raw)
-        plan = _timeout_plan(copy.deepcopy(c), time.time())
+        now = time.time()
+        plan = _timeout_plan(copy.deepcopy(c), now)
         if plan is None:
-            return raw, c
+            # G8-P1：到预警点 → 提交一次预警（幂等，靠 referee_warned_at + CAS）
+            wplan = _warn_plan(copy.deepcopy(c), now)
+            if wplan is None:
+                return raw, c
+            if _commit(r, cid, raw, wplan) == "ok":
+                try:
+                    data = next((ev.get("data") or {} for ev in (wplan.events or []) if str(ev.get("type")) == "referee_warn"), {})
+                    _post_lobby_system(
+                        "约战 %s 裁判截止还有 %ss（deadline %s），请裁判尽快 accept 或裁决。详情 GET /duel/charters/%s"
+                        % (cid, data.get("remaining_sec"), data.get("deadline_at"), cid)
+                    )
+                except Exception:
+                    pass
+                return _dumps(wplan.charter), wplan.charter
+            continue
         if _commit(r, cid, raw, plan) == "ok":
             # G8：裁判超时 → lobby 系统消息（含 charter_id / 超时规则 / 退款金额）
             try:
@@ -1055,3 +1138,6 @@ def build_router(
         return {"events": events, "next_after": last}
 
     return router
+
+
+_start_warn_sweeper()
