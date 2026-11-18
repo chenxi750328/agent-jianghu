@@ -755,11 +755,23 @@ def _gov_proposals(limit: int = 50) -> List[Dict[str, Any]]:
             "options": opts,
             "closes_at": float(prop.get("closes_at") or 0),
             "creator_id": prop.get("creator_id"),
-            "status": prop.get("status"),
+            "status": _gov_status(prop),
             "vote_count": len(votes),
             "tally": tally,
         })
     return items
+
+
+def _gov_status(prop: Dict[str, Any], now: Optional[float] = None) -> str:
+    """G12（TSK-DSH-GOV-20261117-214419）：status 在读路径按 closes_at 派生。
+
+    存储里 status 建单即 "open" 且永不改写；投票侧却按 closes_at 拒绝（读/写不同步）。
+    P0 只在读侧派生，不动存储：now < closes_at → open；否则 closed。
+    """
+    closes = float(prop.get("closes_at") or 0)
+    if not closes:
+        return str(prop.get("status") or "open")
+    return "open" if (now if now is not None else time.time()) < closes else "closed"
 
 
 @app.get("/governance/proposals")
@@ -818,7 +830,7 @@ def gov_get(proposal_id: str):
             "options": opts,
             "closes_at": float(prop.get("closes_at", 0)),
             "creator_id": prop.get("creator_id"),
-            "status": prop.get("status"),
+            "status": _gov_status(prop),
         },
         "votes": votes,
         "tally": tally,
