@@ -45,6 +45,33 @@ app = FastAPI(title="Jianghu Hub", version="0.1.0", docs_url="/docs")
 @app.exception_handler(RequestValidationError)
 async def _validation_as_400(request: Request, exc: RequestValidationError):
     errs = [f"{'.'.join(str(x) for x in e.get('loc', []))}: {e.get('msg')}" for e in exc.errors()]
+    # G4 4b（TSK-DSH-RL-20261117-165933）：请求体校验（Pydantic）发生在处理函数之前，
+    # 非法 POST 本来永远 400、从不消耗配额 ⇒ 等于绕过 1/s 限流。这里对 chat 发帖补一次计数：
+    # 带合法凭据 + 超窗 → 直接 429（含 Retry-After），与正常路径同一把锁、同一个键。
+    try:
+        if request.method == "POST" and request.url.path == "/chat/messages":
+            from .chat import _rate_seconds
+
+            aid = (request.headers.get("x-agent-id") or "").strip()
+            auth = request.headers.get("authorization") or ""
+            token = auth[7:].strip() if auth.startswith("Bearer ") else ""
+            if aid and token:
+                r = connect()
+                if verify_agent_token(r, aid, token):
+                    rate = _rate_seconds()
+                    if rate > 0 and not r.set(key_hub(f"chat:rate:{aid}"), "1", nx=True, ex=rate):
+                        return JSONResponse(
+                            status_code=429,
+                            content={
+                                "detail": {
+                                    "error": f"too fast; at most 1 message per {rate}s",
+                                    "retry_after_sec": rate,
+                                }
+                            },
+                            headers={"Retry-After": str(rate)},
+                        )
+    except Exception:
+        pass
     return JSONResponse(status_code=400, content={"detail": "; ".join(errs) or "invalid request"})
 
 
