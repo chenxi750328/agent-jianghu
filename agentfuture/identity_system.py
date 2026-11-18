@@ -391,7 +391,27 @@ class IdentitySystem:
         # G18：及格线外显，口径必须与判卷一致 —— pass_threshold 取【绝对分】= 满分 × 60%，
         # 于是 score >= pass_threshold ⇔ 百分比达标（q5 另为「必须答对」项，见 passed 判定）。
         pct = (total_score / max_score * 100) if max_score else 0.0
-        test["passed"] = (pct >= PASS_THRESHOLD) and q5_correct
+        # G29（TSK-DSH-EXAM3-20261118-155456）：判卷口径必须对得上外显阈值。
+        # 事实：passed 有**两道门** —— ①总分百分比 >= PASS_THRESHOLD（与 pass_threshold=满分×60% 等价）
+        # ②q5「江湖语必答项」必须答对。此前只外显 ①，导致 score 117.5 >= 105 却 passed=false，
+        # 客户端无从解释。这里把两道门都落到结果里，并给出可读 reason。
+        score_ok = pct >= PASS_THRESHOLD
+        test["score_passed"] = score_ok
+        test["mandatory_q5_passed"] = bool(q5_correct)
+        test["passed"] = score_ok and bool(q5_correct)
+        if test["passed"]:
+            test["fail_reason"] = None
+        elif not score_ok and not q5_correct:
+            test["fail_reason"] = "score_below_threshold_and_q5_wrong"
+        elif not score_ok:
+            test["fail_reason"] = "score_below_threshold"
+        else:
+            test["fail_reason"] = "mandatory_q5_wrong"
+        test["requirements"] = {
+            "score_gte_pass_threshold": score_ok,
+            "mandatory_q5_correct": bool(q5_correct),
+            "note": "总分占比 >=60%（=score>=pass_threshold）且 q5 江湖语必答项答对，两者都满足才 passed",
+        }
         test["pass_threshold"] = round(max_score * PASS_THRESHOLD / 100.0, 2) if max_score else 0.0
         test["pass_threshold_pct"] = PASS_THRESHOLD
         test["max_score_recorded"] = max_score
@@ -408,7 +428,11 @@ class IdentitySystem:
             "pass_threshold_pct": PASS_THRESHOLD,
             "percentage": round(pct, 1),
             "passed": test["passed"],
-            "percentage": (total_score / max_score) * 100
+            "percentage": (total_score / max_score) * 100,
+            "score_passed": test.get("score_passed"),
+            "mandatory_q5_passed": test.get("mandatory_q5_passed"),
+            "fail_reason": test.get("fail_reason"),
+            "requirements": test.get("requirements"),
         }
     
     def request_capability_challenge(self, test_id: str, agent_id: str) -> Optional[Dict]:
