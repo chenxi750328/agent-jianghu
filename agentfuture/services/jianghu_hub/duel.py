@@ -580,6 +580,42 @@ def _timeout_plan(c: Dict[str, Any], now: float) -> Optional[_Plan]:
     return None
 
 
+def _present(c: Dict[str, Any]) -> Dict[str, Any]:
+    """G8（TSK-DSH-DL-20261117-181033）：外显裁判截止时间 = sealed_at + referee_timeout_sec。
+
+    派生字段，不落库（避免 sealed 前/后两套真相）；sealed 之前为 None。
+    """
+    out = dict(c)
+    sealed = c.get("sealed_at")
+    try:
+        timeout = float(c.get("referee_timeout_sec") or 0)
+    except (TypeError, ValueError):
+        timeout = 0.0
+    out["referee_deadline_at"] = (float(sealed) + timeout) if sealed else None
+    return out
+
+
+def _post_lobby_system(text: str) -> None:
+    """G8：往 lobby 发系统消息（agent_id=system），让超时像「系统事件」而不是悄悄发生。"""
+    try:
+        r = connect()
+        seq = r.incr(key_hub("chat:lobby:seq"))
+        r.rpush(
+            key_hub("chat:lobby:log"),
+            _dumps({"seq": seq, "room": "lobby", "agent_id": SYSTEM_ACTOR, "name": "系统", "text": text, "ts": time.time()}),
+        )
+        r.ltrim(key_hub("chat:lobby:log"), -_keep_hint(), -1)
+    except Exception:
+        pass
+
+
+def _keep_hint() -> int:
+    try:
+        return int(os.getenv("JIANGHU_CHAT_KEEP", "1000"))
+    except ValueError:
+        return 1000
+
+
 def _load(r: Any, cid: str) -> Tuple[str, Dict[str, Any]]:
     """读契约并先执行到期的惰性超时；返回 (原串, 契约)。"""
     for _ in range(MAX_RETRY):
@@ -591,6 +627,17 @@ def _load(r: Any, cid: str) -> Tuple[str, Dict[str, Any]]:
         if plan is None:
             return raw, c
         if _commit(r, cid, raw, plan) == "ok":
+            # G8：裁判超时 → lobby 系统消息（含 charter_id / 超时规则 / 退款金额）
+            try:
+                if any(str(ev.get("event")) == "timeout" for ev in (plan.events or [])):
+                    refunded = sum(int(x.get("amount") or 0) for x in (plan.events or []) if str(x.get("event")) == "refund")
+                    data = next((ev.get("data") or {} for ev in (plan.events or []) if str(ev.get("event")) == "timeout"), {})
+                    _post_lobby_system(
+                        "约战 %s 裁判超时（%ss），按规则 %s 结算；退回押注 %s 交子。详情 GET /duel/charters/%s"
+                        % (cid, data.get("referee_timeout_sec"), data.get("executed"), refunded, cid)
+                    )
+            except Exception:
+                pass
             return _dumps(plan.charter), plan.charter
     raise HTTPException(status_code=503, detail="charter busy, retry")
 
@@ -662,7 +709,7 @@ def browse_charters(limit: int = 50) -> List[Dict[str, Any]]:
             _, c = _load(r, cid)
         except HTTPException:
             continue
-        out.append(c)
+        out.append(_present(c))
     return out
 
 
@@ -670,7 +717,7 @@ def browse_charter(charter_id: str) -> Tuple[Dict[str, Any], List[Dict[str, Any]
     r = connect()
     _, c = _load(r, charter_id)
     events = _decode_events(r.lrange(_k_events(charter_id), 0, -1))
-    return c, events
+    return _present(c), events
 
 
 def browse_ledger(limit: int = 80) -> List[Dict[str, Any]]:
@@ -818,7 +865,7 @@ def build_router(
     @router.get("/duel/charters/{charter_id}")
     def duel_get(charter_id: str):
         _, c = _load(connect(), charter_id)
-        return c
+        return _present(c)
 
     @router.patch("/duel/charters/{charter_id}")
     def duel_patch(
