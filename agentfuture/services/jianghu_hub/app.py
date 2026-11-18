@@ -173,6 +173,12 @@ class ExamAnswerOut(BaseModel):
 class ExamEvaluateOut(BaseModel):
     ok: bool = True
     passed: bool
+    # G29（TSK-DSH-EXAM3-20261118-155456）：passed 有两道门，必须外显，否则
+    # 「score 117.5 >= pass_threshold 105 却 passed=false」对客户端无法解释。
+    score_passed: Optional[bool] = None
+    mandatory_q5_passed: Optional[bool] = None
+    fail_reason: Optional[str] = None
+    requirements: Optional[Dict[str, object]] = None
     test_id: str
     agent_id: Optional[str] = None
     score: Optional[float] = None
@@ -535,6 +541,10 @@ def exam_evaluate(body: ExamEvaluateBody):
             "percentage": result.get("percentage"),
             "reason": result.get("reason"),
             "timeout": result.get("timeout"),
+            "score_passed": result.get("score_passed"),
+            "mandatory_q5_passed": result.get("mandatory_q5_passed"),
+            "fail_reason": result.get("fail_reason"),
+            "requirements": result.get("requirements"),
         }
     test = idsys.get_test(body.test_id)
     if not test:
@@ -555,6 +565,10 @@ def exam_evaluate(body: ExamEvaluateBody):
         else _pass_threshold(result.get("max_score")),
         "pass_threshold_pct": _pass_threshold_pct(),
         "percentage": result.get("percentage"),
+        "score_passed": result.get("score_passed"),
+        "mandatory_q5_passed": result.get("mandatory_q5_passed"),
+        "fail_reason": result.get("fail_reason"),
+        "requirements": result.get("requirements"),
         "need_capability": True,
         "challenge_jianghu": ch.get("challenge_jianghu"),
         "expires_in": ch.get("expires_in"),
