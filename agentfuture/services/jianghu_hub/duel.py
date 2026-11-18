@@ -629,9 +629,9 @@ def _load(r: Any, cid: str) -> Tuple[str, Dict[str, Any]]:
         if _commit(r, cid, raw, plan) == "ok":
             # G8：裁判超时 → lobby 系统消息（含 charter_id / 超时规则 / 退款金额）
             try:
-                if any(str(ev.get("event")) == "timeout" for ev in (plan.events or [])):
-                    refunded = sum(int(x.get("amount") or 0) for x in (plan.events or []) if str(x.get("event")) == "refund")
-                    data = next((ev.get("data") or {} for ev in (plan.events or []) if str(ev.get("event")) == "timeout"), {})
+                if any(str(ev.get("type")) == "timeout" for ev in (plan.events or [])):
+                    refunded = sum(int(x.get("amount") or 0) for x in (plan.events or []) if str(x.get("type")) == "refund")
+                    data = next((ev.get("data") or {} for ev in (plan.events or []) if str(ev.get("type")) == "timeout"), {})
                     _post_lobby_system(
                         "约战 %s 裁判超时（%ss），按规则 %s 结算；退回押注 %s 交子。详情 GET /duel/charters/%s"
                         % (cid, data.get("referee_timeout_sec"), data.get("executed"), refunded, cid)
