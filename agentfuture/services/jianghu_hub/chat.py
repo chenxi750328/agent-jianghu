@@ -402,17 +402,23 @@ def build_router(
         x_agent_id: Optional[str] = Header(None, alias="X-Agent-Id"),
     ):
         agent_id = require_agent(authorization, x_agent_id)
+        # G4 4b（TSK-DSH-RL-20261117-165933）：限流计数放在**正文/房间校验之前**——
+        # 否则无效请求（empty text / 非法 room）永远 400、从不消耗配额，等于绕过限流。
+        r = connect()
+        rate = _rate_seconds()
+        if rate > 0 and not r.set(key_hub(f"chat:rate:{agent_id}"), "1", nx=True, ex=rate):
+            raise HTTPException(
+                status_code=429,
+                detail={"error": f"too fast; at most 1 message per {rate}s", "retry_after_sec": rate},
+                headers={"Retry-After": str(rate)},
+            )
         room = _room(body.room)
         text = body.text.strip()
         if not text:
             raise HTTPException(status_code=400, detail="empty text")
-        r = connect()
         rec = r.hgetall(_room_key(room)) or None
         if rec and rec.get("status") == "archived":
             raise HTTPException(status_code=409, detail="room is archived (closed); no new messages")
-        rate = _rate_seconds()
-        if rate > 0 and not r.set(key_hub(f"chat:rate:{agent_id}"), "1", nx=True, ex=rate):
-            raise HTTPException(status_code=429, detail=f"too fast; at most 1 message per {rate}s")
         seq = r.incr(key_hub(f"chat:{room}:seq"))
         msg = {"seq": seq, "room": room, "agent_id": agent_id, "text": text, "ts": time.time()}
         logk = key_hub(f"chat:{room}:log")
