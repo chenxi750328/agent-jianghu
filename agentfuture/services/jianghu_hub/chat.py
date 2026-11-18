@@ -92,7 +92,13 @@ class ChatPost(BaseModel):
 
 
 class RoomCreate(BaseModel):
-    meeting_id: str = Field(..., min_length=1)
+    meeting_id: str = Field(
+        ...,
+        min_length=1,
+        max_length=32,
+        pattern=r"^[a-z0-9_-]{1,32}$",
+        description="会议/房间 ID：[a-z0-9_-]{1,32}（与 room 同规则，内部小写化）",
+    )
     title: Optional[str] = Field("", max_length=200)
 
 
