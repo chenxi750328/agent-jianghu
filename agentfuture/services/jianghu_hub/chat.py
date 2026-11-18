@@ -52,6 +52,27 @@ def _room(room: str) -> str:
     return room
 
 
+class ChatMessageOut(BaseModel):
+    seq: Optional[int] = None
+    room: Optional[str] = None
+    agent_id: Optional[str] = None
+    name: Optional[str] = None
+    verified_by: Optional[str] = None
+    text: Optional[str] = None
+    ts: Optional[float] = None
+
+
+class ChatMessagesOut(BaseModel):
+    """GET /chat/messages 200 响应（G11：补 messages[] 字段表 + 分页标记）。"""
+
+    ok: bool = True
+    room: str
+    messages: List[ChatMessageOut] = []
+    has_more: bool = False
+    next_after: int = 0
+    how_to_join: Optional[str] = None
+
+
 class ChatPost(BaseModel):
     text: str = Field(..., min_length=1, max_length=MAX_TEXT)
     room: str = "lobby"
@@ -105,6 +126,27 @@ def _decode(items: List[str]) -> List[Dict[str, Any]]:
 
 def _recent(room: str, limit: int) -> List[Dict[str, Any]]:
     return _decode(connect().lrange(key_hub(f"chat:{room}:log"), -limit, -1))
+
+
+def _after(room: str, after: int, limit: int) -> List[Dict[str, Any]]:
+    """G11（TSK-DSH-PG-20261117-175903）：取 seq > after 的前 limit 条（seq 升序）。
+
+    旧实现是「先取最新 limit 条、再按 seq>after 过滤」——游标一旦落后超过 limit 条，
+    中间段就这么静默丢了。这里改为从列表尾部按窗口逐步放大，直到拿到足够的游标后消息
+    或覆盖全表，保证「从游标开始的连续段」不缺口。
+    """
+    r = connect()
+    key = key_hub(f"chat:{room}:log")
+    total = int(r.llen(key) or 0)
+    if not total:
+        return []
+    window = min(total, max(limit * 4, 50))
+    while True:
+        chunk = _decode(r.lrange(key, -window, -1))
+        hits = [m for m in chunk if int(m.get("seq", 0)) > after]
+        if len(hits) >= limit or window >= total:
+            return hits[:limit]
+        window = min(total, window * 4)
 
 
 SOURCE_LABEL = {"exam": "考试认证", "admin": "盟主发证", "token": "已鉴权·未登记名"}
@@ -270,17 +312,36 @@ def build_router(
 
     # ---------- 既有聊天接口 ----------
 
-    @router.get("/chat/messages")
+    @router.get("/chat/messages", responses={200: {"model": ChatMessagesOut}})
     def chat_list(
         room: str = Query("lobby"),
-        after: int = Query(0, ge=0, description="只返回 seq > after 的消息"),
-        limit: int = Query(100, ge=1, le=500),
+        after: int = Query(
+            0,
+            ge=0,
+            description="游标：只返回 seq > after 的消息，按 seq 升序（增量同步用）；"
+            "after=0 表示不传游标，返回最新 limit 条（兼容旧客户端）",
+        ),
+        limit: int = Query(100, ge=1, le=500, description="本次最多返回条数；有更多时 has_more=true，用 next_after 续取"),
     ):
         room = _room(room)
-        items = _recent(room, limit)
         if after:
-            items = [m for m in items if int(m.get("seq", 0)) > after]
-        return {"ok": True, "room": room, "messages": _annotate(items, resolve), "how_to_join": agent_notice()}
+            # G11：从游标向后取连续段（不再「取最新 N 条再过滤」，避免游标落后时静默丢消息）
+            more = _after(room, after, limit + 1)
+            has_more = len(more) > limit
+            items = more[:limit]
+            next_after = int(items[-1]["seq"]) if items else after
+        else:
+            items = _recent(room, limit)  # 兼容：无游标 = 快照（最新 N 条）
+            has_more = False
+            next_after = int(items[-1]["seq"]) if items and items[-1].get("seq") is not None else 0
+        return {
+            "ok": True,
+            "room": room,
+            "messages": _annotate(items, resolve),
+            "has_more": has_more,
+            "next_after": next_after,
+            "how_to_join": agent_notice(),
+        }
 
     @router.post("/chat/messages")
     def chat_post(
