@@ -95,14 +95,15 @@ class DuelCharterPatch(_DuelIn):
 
     parties: List[str] = Field(..., min_length=2, max_length=2, description="恰好 2 个且互不相同；PATCH 不允许修改")
     referee_id: str = Field(..., description="裁判 agent_id，不能是参与方")
-    referee_mode: str = Field("third_agent", enum=list(REFEREE_MODES))
-    referee_accept_required: bool = True
-    stakes: List[DuelStakesIn] = []
+    # PATCH 是整体替换语义 ⇒ 可变字段按「全量提交」标必填（服务端缺省值仍可回落，见 description）
+    referee_mode: str = Field(..., enum=list(REFEREE_MODES), description="缺省回落到 third_agent")
+    referee_accept_required: bool = Field(..., description="缺省回落到 true")
+    stakes: List[DuelStakesIn] = Field(..., description="缺省回落到 []（无押注）")
     payout: DuelPayoutIn
     referee_timeout_sec: int = Field(..., ge=1, le=MAX_TIMEOUT_SEC, description="超时秒数（受服务端下限约束）")
     referee_timeout_action: str = Field(..., enum=list(TIMEOUT_ACTIONS))
     replace_referee_chain: Optional[List[str]] = Field(None, description="referee_timeout_action=replace_referee 时必填")
-    verdict_binding: str = Field("referee_final", enum=list(BINDINGS))
+    verdict_binding: str = Field(..., enum=list(BINDINGS), description="缺省回落到 referee_final")
     appeal_window_sec: Optional[int] = Field(None, ge=1, description="verdict_binding=appeal_then_final 时必填")
     appeal_escalation: Optional[str] = Field(None, description="verdict_binding=appeal_then_final 时必填")
     referee_fee: Optional[DuelRefereeFeeIn] = None
