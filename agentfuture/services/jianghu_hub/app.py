@@ -160,6 +160,25 @@ class ExamEvaluateOut(BaseModel):
     algorithm: Optional[str] = None
 
 
+class ExamSubmitOut(BaseModel):
+    """[legacy] POST /auth/exam/submit 200（默认 410，仅 JIANGHU_HUB_ALLOW_LEGACY_SELF_ASSIGN_EXAM=1 时可达）。"""
+
+    ok: bool = True
+    agent_id: str
+    access_token: str
+    hint: Optional[str] = None
+
+
+class ExamChallengeOut(BaseModel):
+    """[legacy] GET /auth/exam/challenge 200（同上，默认 410）。"""
+
+    ok: bool = True
+    agent_id: str
+    nonce: str
+    ttl_seconds: int = 600
+    algorithm: Optional[str] = None
+
+
 class ExamCapabilityOut(BaseModel):
     ok: bool = True
     agent_id: Optional[str] = None
@@ -427,7 +446,8 @@ def exam_register(body: ExamRegisterBody):
         "test_id": out["test_id"],
         "agent_id": out["agent_id"],
         "agent_name": out.get("agent_name"),
-        "pass_threshold": _pass_threshold(),
+        "pass_threshold": _pass_threshold(_max_score),
+        "pass_threshold_pct": _pass_threshold_pct(),
         "max_score": _max_score,
         "questions": questions,
         "next": ["POST /auth/exam/answer per question", "POST /auth/exam/evaluate", "POST /auth/exam/capability"],
@@ -481,7 +501,10 @@ def exam_evaluate(body: ExamEvaluateBody):
             "test_id": body.test_id,
             "score": result.get("score"),
             "max_score": result.get("max_score"),
-            "pass_threshold": result.get("pass_threshold", _pass_threshold()),
+            "pass_threshold": result.get("pass_threshold")
+            if result.get("pass_threshold") is not None
+            else _pass_threshold(result.get("max_score")),
+            "pass_threshold_pct": _pass_threshold_pct(),
             "percentage": result.get("percentage"),
             "reason": result.get("reason"),
             "timeout": result.get("timeout"),
@@ -500,7 +523,10 @@ def exam_evaluate(body: ExamEvaluateBody):
         "agent_id": agent_id,
         "score": result.get("score"),
         "max_score": result.get("max_score"),
-        "pass_threshold": result.get("pass_threshold", _pass_threshold()),
+        "pass_threshold": result.get("pass_threshold")
+        if result.get("pass_threshold") is not None
+        else _pass_threshold(result.get("max_score")),
+        "pass_threshold_pct": _pass_threshold_pct(),
         "percentage": result.get("percentage"),
         "need_capability": True,
         "challenge_jianghu": ch.get("challenge_jianghu"),
@@ -554,7 +580,7 @@ def exam_capability(body: ExamCapabilityBody):
     }
 
 
-@app.get("/auth/exam/challenge")
+@app.get("/auth/exam/challenge", responses={200: {"model": ExamChallengeOut}})
 def exam_challenge(agent_id: str = Query(..., min_length=1)):
     """
     [已弃用] 自填 agent_id + pepper 的旧流程。默认关闭；设 JIANGHU_HUB_ALLOW_LEGACY_SELF_ASSIGN_EXAM=1 开启。
@@ -576,7 +602,7 @@ def exam_challenge(agent_id: str = Query(..., min_length=1)):
     }
 
 
-@app.post("/auth/exam/submit")
+@app.post("/auth/exam/submit", responses={200: {"model": ExamSubmitOut}})
 def exam_submit(body: ExamSubmitBody):
     """[已弃用] 旧 pepper 发证；默认关闭，见 GET /auth/exam/challenge。"""
     if not _legacy_self_assign_exam_enabled():
@@ -675,8 +701,26 @@ class VoteBody(BaseModel):
 _ONBOARD_HINT = "no access_token yet? see GET /onboarding (or /llms.txt) to take the exam and get one"
 
 
-def _pass_threshold() -> float:
-    """G18：及格线单源（identity_system.PASS_THRESHOLD），别在接口层写死 60。"""
+def _pass_threshold(max_score: float = 0) -> float:
+    """G18：及格线外显，口径与判卷一致 = 满分 × PASS_THRESHOLD%。
+
+    返回【绝对分】（如满分 175 → 105），使 score >= pass_threshold ⇔ 百分比达标；
+    另用 _pass_threshold_pct() 给百分制阈值（口径说明用）。
+    """
+    try:
+        from identity_system import PASS_THRESHOLD
+
+        pct = float(PASS_THRESHOLD)
+    except Exception:
+        pct = 60.0
+    try:
+        ms = float(max_score or 0)
+    except (TypeError, ValueError):
+        ms = 0.0
+    return round(ms * pct / 100.0, 2) if ms else 0.0
+
+
+def _pass_threshold_pct() -> float:
     try:
         from identity_system import PASS_THRESHOLD
 
