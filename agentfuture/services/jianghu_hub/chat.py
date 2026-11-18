@@ -128,25 +128,57 @@ def _recent(room: str, limit: int) -> List[Dict[str, Any]]:
     return _decode(connect().lrange(key_hub(f"chat:{room}:log"), -limit, -1))
 
 
-def _after(room: str, after: int, limit: int) -> List[Dict[str, Any]]:
-    """G11（TSK-DSH-PG-20261117-175903）：取 seq > after 的前 limit 条（seq 升序）。
+def _first_index_gt(r: Any, key: str, total: int, after: int) -> int:
+    """二分定位列表里第一条 seq > after 的下标（seq 单调时 O(log n)）。"""
+    lo, hi = 0, total
+    while lo < hi:
+        mid = (lo + hi) // 2
+        raw = r.lindex(key, mid)
+        if raw is None:
+            hi = mid
+            continue
+        try:
+            seq = int(json.loads(raw).get("seq", 0))
+        except Exception:
+            seq = 0
+        if seq <= after:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
 
-    旧实现是「先取最新 limit 条、再按 seq>after 过滤」——游标一旦落后超过 limit 条，
-    中间段就这么静默丢了。这里改为从列表尾部按窗口逐步放大，直到拿到足够的游标后消息
-    或覆盖全表，保证「从游标开始的连续段」不缺口。
+
+def _after(room: str, after: int, limit: int) -> List[Dict[str, Any]]:
+    """G28（TSK-DSH-PG2-20261118-142449）：严格 WHERE seq > after ORDER BY seq ASC LIMIT limit。
+
+    旧实现（G11 首版）从列表尾部按窗口放大——游标落后超过窗口时，返回的是尾部固定窗口，
+    与 after 无关（after=1&limit=3 返回 [82,83,84]）。这里改为从头按 seq 定位：
+    - after 之后没有消息 → 空
+    - 有消息 → 从第一条 seq>after 起取 limit 条（升序），不做任何起始下界钳制
+    - seq 非单调（回填/裁剪）时二分结果不可靠，退化为线性扫描兜底
     """
     r = connect()
     key = key_hub(f"chat:{room}:log")
     total = int(r.llen(key) or 0)
     if not total:
         return []
-    window = min(total, max(limit * 4, 50))
-    while True:
-        chunk = _decode(r.lrange(key, -window, -1))
-        hits = [m for m in chunk if int(m.get("seq", 0)) > after]
-        if len(hits) >= limit or window >= total:
-            return hits[:limit]
-        window = min(total, window * 4)
+    start = _first_index_gt(r, key, total, after)
+    if start >= total:
+        return []
+    chunk = _decode(r.lrange(key, start, min(total, start + limit) - 1))
+    hits = [m for m in chunk if int(m.get("seq", 0)) > after]
+    if len(hits) < min(limit, total - start):
+        hits = []
+        pos = 0
+        while pos < total and len(hits) < limit:
+            batch = _decode(r.lrange(key, pos, pos + 199))
+            pos += 200
+            for m in batch:
+                if int(m.get("seq", 0)) > after:
+                    hits.append(m)
+                    if len(hits) >= limit:
+                        break
+    return hits[:limit]
 
 
 SOURCE_LABEL = {"exam": "考试认证", "admin": "盟主发证", "token": "已鉴权·未登记名"}
