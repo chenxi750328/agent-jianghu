@@ -857,7 +857,7 @@ def build_router(
                     continue
                 if status and c["status"] != status:
                     continue
-                out.append(c)
+                out.append(_present(c))
                 if len(out) >= LIST_LIMIT:
                     break
         return {"charters": out, "count": len(out)}
