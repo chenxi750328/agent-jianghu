@@ -60,3 +60,22 @@ def test_evaluate_out_schema_exposes_two_gates():
     props = spec["components"]["schemas"]["ExamEvaluateOut"]["properties"]
     for f in ("passed", "score", "max_score", "pass_threshold", "percentage"):
         assert f in props, f
+
+
+def test_legacy_sheet_derived_view_not_backfilled():
+    """G29：历史卷不回填，改为派生视图（带来源标注）。"""
+    legacy = {"score": 117.5, "pass_threshold": None, "max_score_recorded": None,
+              "questions": [{"id": "q1", "points": 100}, {"id": "q2", "points": 75}]}
+    d = identity_system.legacy_derived_view(legacy)
+    assert d["derived_max_score"] == 175.0
+    assert d["derived_pass_threshold"] == 105.0
+    assert d["derived_pct"] == 67.14
+    assert d["threshold_source"] == "inferred_20261118"
+    assert d["evaluated_service_version"] == "pre-G18"
+    # 原记录未被改写
+    assert legacy["pass_threshold"] is None and legacy["max_score_recorded"] is None
+
+
+def test_new_sheet_has_no_derived_view():
+    new = {"score": 120.0, "pass_threshold": 105.0, "max_score_recorded": 175.0}
+    assert identity_system.legacy_derived_view(new) is None

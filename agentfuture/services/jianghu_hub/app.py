@@ -179,6 +179,7 @@ class ExamEvaluateOut(BaseModel):
     mandatory_q5_passed: Optional[bool] = None
     fail_reason: Optional[str] = None
     requirements: Optional[Dict[str, object]] = None
+    derived: Optional[Dict[str, object]] = None  # G29：历史卷派生视图（不回填原记录）
     test_id: str
     agent_id: Optional[str] = None
     score: Optional[float] = None
@@ -545,6 +546,7 @@ def exam_evaluate(body: ExamEvaluateBody):
             "mandatory_q5_passed": result.get("mandatory_q5_passed"),
             "fail_reason": result.get("fail_reason"),
             "requirements": result.get("requirements"),
+            "derived": result.get("derived"),
         }
     test = idsys.get_test(body.test_id)
     if not test:
@@ -569,6 +571,7 @@ def exam_evaluate(body: ExamEvaluateBody):
         "mandatory_q5_passed": result.get("mandatory_q5_passed"),
         "fail_reason": result.get("fail_reason"),
         "requirements": result.get("requirements"),
+        "derived": result.get("derived"),
         "need_capability": True,
         "challenge_jianghu": ch.get("challenge_jianghu"),
         "expires_in": ch.get("expires_in"),

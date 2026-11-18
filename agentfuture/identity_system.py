@@ -54,6 +54,38 @@ def migrate_identity_legacy_tmp_files() -> None:
 PASS_THRESHOLD = 60.0
 
 
+def legacy_derived_view(test: Dict) -> Optional[Dict]:
+    """G29 派生视图（VP 2026-11-18 口径）：历史卷**不回填**，改为读取时按现行规则派生。
+
+    原记录 max_score/pass_threshold 为 None 是「当时旧版服务评的」这一事实的证据，
+    补写成 105/175 等于篡改历史结论。这里只在视图层算出「按现行规则应是多少」并标明来源。
+    """
+    if not isinstance(test, dict):
+        return None
+    if test.get("max_score_recorded") is not None and test.get("pass_threshold") is not None:
+        return None  # 新卷已有原生阈值，无需派生
+    score = test.get("score")
+    if score is None:
+        return None
+    max_score = None
+    recorded = test.get("max_score_recorded")
+    if recorded:
+        max_score = float(recorded)
+    else:
+        max_score = float(sum(q.get("points", 0) for q in (test.get("questions") or [])) or 100)
+    thr = round(max_score * PASS_THRESHOLD / 100.0, 2)
+    pct = round(float(score) / max_score * 100, 2) if max_score else None
+    return {
+        "derived_max_score": max_score,
+        "derived_pass_threshold": thr,
+        "derived_pct": pct,
+        "derived_would_pass_score": bool(pct is not None and pct >= PASS_THRESHOLD),
+        "threshold_source": "inferred_20261118",
+        "evaluated_service_version": "pre-G18",
+        "note": "该卷由 G18 之前版本评卷，当时未落阈值；以上为按现行规则（60%）派生，原记录未被改写",
+    }
+
+
 class IdentitySystem:
     """身份认证系统"""
     
@@ -433,6 +465,7 @@ class IdentitySystem:
             "mandatory_q5_passed": test.get("mandatory_q5_passed"),
             "fail_reason": test.get("fail_reason"),
             "requirements": test.get("requirements"),
+            "derived": legacy_derived_view(test),
         }
     
     def request_capability_challenge(self, test_id: str, agent_id: str) -> Optional[Dict]:
