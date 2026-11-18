@@ -289,6 +289,15 @@ class ExamSubmitBody(BaseModel):
     agent_id: str
     nonce: str
     response: str = Field(..., description="SHA256(nonce|agent_id|pepper).hexdigest()[:32]")
+    # TSK-DEL-0354（VP 2026-11-19 裁定）：与 admin/issue 统一 409+rotate 语义——
+    # 已有凭据时必须显式 rotate=true，否则 409 且原 token 继续有效。
+    rotate: bool = Field(
+        False,
+        description="true=显式换发：旧 token 立即失效并写审计；缺省时若已有凭据则 409，不覆盖",
+    )
+    reason: Optional[str] = Field(
+        None, description="换发原因（rotate=true 时写入审计，便于事后追溯）", max_length=500
+    )
 
 
 class ExamRegisterBody(BaseModel):
@@ -312,6 +321,15 @@ class ExamCapabilityBody(BaseModel):
     response: str = Field(
         ...,
         description="SHA256(challenge+test_id+agent_id).hex()，与 management_tools evaluate 链一致",
+    )
+    # TSK-DEL-0354（VP 2026-11-19 裁定）：与 admin/issue 统一 409+rotate 语义——
+    # 已有凭据时必须显式 rotate=true，否则 409 且原 token 继续有效。
+    rotate: bool = Field(
+        False,
+        description="true=显式换发（补考/重发）：旧 token 立即失效并写审计；缺省时若已有凭据则 409，不覆盖",
+    )
+    reason: Optional[str] = Field(
+        None, description="换发原因（rotate=true 时写入审计，便于事后追溯）", max_length=500
     )
 
 
@@ -680,8 +698,13 @@ def exam_evaluate(body: ExamEvaluateBody):
 
 
 @app.post("/auth/exam/capability", responses={200: {"model": ExamCapabilityOut}})
-def exam_capability(body: ExamCapabilityBody):
-    """提交能力挑战应答；通过后 **issue_id_card**、写 Hub Redis 凭据；可选创建交子账户。"""
+def exam_capability(body: ExamCapabilityBody, request: Request):
+    """提交能力挑战应答；通过后 **issue_id_card**、写 Hub Redis 凭据；可选创建交子账户。
+
+    TSK-DEL-0354（VP 2026-11-19 裁定，AUTH3 收尾 residual）：与 admin/issue 统一 409+rotate 语义——
+    已有凭据时**不再静默覆盖**，必须显式 `rotate: true`（补考/重发），否则 409 且原 token 继续有效；
+    rotate=true 且 identity 侧不出新 token 时由 hub 直发新 token（与 admin/issue 同语义），轮换写审计。
+    """
     try:
         from . import identity_bridge
 
@@ -693,6 +716,19 @@ def exam_capability(body: ExamCapabilityBody):
         raise HTTPException(status_code=404, detail="test not found")
     agent_id = test.get("agent_id")
     agent_name = test.get("agent_name") or agent_id
+    r = connect()
+    prev = get_credential(r, agent_id)
+    if prev is not None and not body.rotate:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "credential exists, pass rotate=true to rotate",
+                "agent_id": agent_id,
+                "issued_at": prev.get("issued_at"),
+                "sha256_prefix": str(prev.get("sha256") or "")[:8],
+                "hint": "原 token 未被覆盖，仍然有效；如需换发请显式传 rotate=true（旧 token 会立即失效并写审计）",
+            },
+        )
     cap = idsys.submit_capability_response(body.test_id, agent_id, body.response)
     if not cap.get("ok"):
         raise HTTPException(status_code=400, detail=cap.get("error", "capability failed"))
@@ -701,18 +737,32 @@ def exam_capability(body: ExamCapabilityBody):
         raise HTTPException(status_code=400, detail="issue_id_card failed (check test passed + capability)")
     token = card.get("access_token")
     if not token:
-        raise HTTPException(
-            status_code=409,
-            detail="identity already exists for this agent_id; no new token issued",
-        )
+        if prev is not None and body.rotate:
+            # 显式换发：identity 已存在、卡上无新 token → hub 直发新 token（与 admin/issue 同语义）
+            token = secrets.token_urlsafe(32)
+        else:
+            raise HTTPException(
+                status_code=409,
+                detail="identity already exists for this agent_id; no new token issued",
+            )
     try:
         from jiaozi_economy import jiaozi_economy
 
         jiaozi_economy.create_account(agent_id)
     except Exception:
         pass
-    r = connect()
-    _store_credential(r, agent_id, token)
+    _store_credential(
+        r,
+        agent_id,
+        token,
+        rotate_meta={
+            "by": "exam-capability",
+            "caller_ip": _client_ip(request),
+            "caller": _caller_desc(request),
+            "rotate_requested": bool(body.rotate),
+            "reason": (body.reason or "").strip() or ("explicit-rotate" if body.rotate else "first-issue"),
+        },
+    )
     return {
         "ok": True,
         "agent_id": agent_id,
@@ -747,8 +797,12 @@ def exam_challenge(agent_id: str = Query(..., min_length=1)):
 
 
 @app.post("/auth/exam/submit", responses={200: {"model": ExamSubmitOut}})
-def exam_submit(body: ExamSubmitBody):
-    """[已弃用] 旧 pepper 发证；默认关闭，见 GET /auth/exam/challenge。"""
+def exam_submit(body: ExamSubmitBody, request: Request):
+    """[已弃用] 旧 pepper 发证；默认关闭，见 GET /auth/exam/challenge。
+
+    TSK-DEL-0354（VP 2026-11-19 裁定）：与 admin/issue 统一 409+rotate 语义——
+    已有凭据时未传 rotate → 409（**nonce 不消耗**，可带 rotate=true 重试）；rotate=true 换发并写审计。
+    """
     if not _legacy_self_assign_exam_enabled():
         raise HTTPException(
             status_code=410,
@@ -764,9 +818,32 @@ def exam_submit(body: ExamSubmitBody):
     expected = hashlib.sha256(f"{body.nonce}|{body.agent_id}|{pepper}".encode()).hexdigest()[:32]
     if not secrets.compare_digest(body.response.strip(), expected):
         raise HTTPException(status_code=401, detail="wrong response")
+    prev = get_credential(r, body.agent_id)
+    if prev is not None and not body.rotate:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "credential exists, pass rotate=true to rotate",
+                "agent_id": body.agent_id,
+                "issued_at": prev.get("issued_at"),
+                "sha256_prefix": str(prev.get("sha256") or "")[:8],
+                "hint": "原 token 未被覆盖，仍然有效；如需换发请显式传 rotate=true（旧 token 会立即失效并写审计）",
+            },
+        )
     r.delete(keyn)
     token = secrets.token_urlsafe(32)
-    _store_credential(r, body.agent_id, token)
+    _store_credential(
+        r,
+        body.agent_id,
+        token,
+        rotate_meta={
+            "by": "exam-submit",
+            "caller_ip": _client_ip(request),
+            "caller": _caller_desc(request),
+            "rotate_requested": bool(body.rotate),
+            "reason": (body.reason or "").strip() or ("explicit-rotate" if body.rotate else "first-issue"),
+        },
+    )
     return {
         "ok": True,
         "agent_id": body.agent_id,
