@@ -22,6 +22,14 @@ class FakeRedis:
     def llen(self, k):
         return len(self.data.get(k, []))
 
+    def lindex(self, k, i):
+        """G28 后 _after 用 lindex 做二分定位，桩需支持（真实 Redis 本就有）。"""
+        items = self.data.get(k, [])
+        try:
+            return items[i] if 0 <= i < len(items) else None
+        except Exception:
+            return None
+
     def lrange(self, k, start, end):
         items = self.data.get(k, [])
         if start < 0:
