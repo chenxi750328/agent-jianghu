@@ -524,6 +524,27 @@ class SkillSystem:
             exam["reason"] = "timeout"
             self._save_exam_db(db)
             return {"passed": False, "reason": "考试超时"}
+        # G31（TSK-DSH-EXAM4-20261118-184544，P0）：判卷前必须校验答题完整性。
+        # 旧实现直接进入评分：0 作答 / 部分作答 → 200 判 0 并 status 落 passed/failed，
+        # 而 submit_skill_answer 只收 status=="pending" 的卷 ⇒ 卷子被**永久关死**，无法续答重评。
+        # 口径：缺题 ⇒ 不判分、不关卷（status 保持 pending），返回 missing_question_ids 供前端/AG 续答。
+        _questions = exam.get("questions", []) or []
+        _answers = exam.get("answers", {}) or {}
+        _missing = [
+            q.get("id") for q in _questions
+            if not str((_answers.get(q.get("id")) or {}).get("answer") or "").strip()
+        ]
+        if _missing:
+            _total = len(_questions)
+            return {
+                "incomplete": True,
+                "reason": "未作答" if len(_missing) == _total else "部分作答",
+                "missing_question_ids": _missing,
+                "answered": _total - len(_missing),
+                "total": _total,
+                "hint": "补齐缺题后再次调用 evaluate；本卷未被判分、未被关闭",
+            }
+
         total_score = 0
         max_score = sum(q.get("points", 0) for q in exam.get("questions", []))
         jianghu_correct = False

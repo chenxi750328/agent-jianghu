@@ -229,6 +229,20 @@ def build_router(require_agent: Callable[..., str]) -> APIRouter:
         result = _system().evaluate_skill_exam(exam_id)
         if result.get("error"):
             raise HTTPException(status_code=400, detail=result["error"])
+        # G31（P0）：答题不完整 ⇒ 400 + missing_question_ids，不判分、不关卷，允许续答后重评
+        if result.get("incomplete"):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "ok": False,
+                    "exam_id": exam_id,
+                    "reason": result.get("reason"),
+                    "missing_question_ids": result.get("missing_question_ids"),
+                    "answered": result.get("answered"),
+                    "total": result.get("total"),
+                    "hint": result.get("hint"),
+                },
+            )
         return {"ok": True, "exam_id": exam_id, "agent_id": agent_id, **result}
 
     @router.post("/skills/{skill_id}/questions")
