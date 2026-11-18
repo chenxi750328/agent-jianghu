@@ -96,25 +96,89 @@ def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def _store_credential(r: Any, agent_id: str, token: str, ttl_seconds: int = 2592000) -> None:
-    """30 天默认 TTL；值仅存 token 的 sha256。"""
-    r.setex(
-        key_hub(f"credential:{agent_id}"),
-        ttl_seconds,
-        json.dumps({"sha256": _hash_token(token), "issued_at": time.time()}),
-    )
+CRED_TTL_DEFAULT = 2592000  # 30 天
+CRED_AUDIT_KEEP = 50  # 每个 agent 保留最近 N 条轮换审计
 
 
-def verify_agent_token(r: Any, agent_id: str, token: str) -> bool:
-    raw = r.get(key_hub(f"credential:{agent_id}"))
+def _cred_key(agent_id: str) -> str:
+    return key_hub(f"credential:{agent_id}")
+
+
+def _cred_audit_key(agent_id: str) -> str:
+    return key_hub(f"credential_audit:{agent_id}")
+
+
+def get_credential(r: Any, agent_id: str) -> Optional[dict]:
+    """读凭据记录（不含明文；只有 sha256/issued_at/rotate_count）。"""
+    raw = r.get(_cred_key(agent_id))
     if not raw:
-        return False
+        return None
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _store_credential(
+    r: Any,
+    agent_id: str,
+    token: str,
+    ttl_seconds: int = CRED_TTL_DEFAULT,
+    rotate_meta: Optional[dict] = None,
+) -> dict:
+    """30 天默认 TTL；值仅存 token 的 sha256（明文永不落库）。
+
+    TSK-DSH-AUTH3-20261118-224719：覆盖写不再静默 ——
+    - 已有凭据被覆盖时累加 rotate_count，并写一条**审计**（who/when/agent_id/旧 sha256 前 8 位/原因）；
+    - 审计写进 per-agent 列表（LTRIM 保留最近 CRED_AUDIT_KEEP 条），只有 sha256 前缀，没有明文。
+    是否允许覆盖（rotate 开关）由调用方决定：admin/issue 见 409 逻辑。
+    """
+    prev = get_credential(r, agent_id)
+    now = time.time()
+    new_hash = _hash_token(token)
+    rec = {
+        "sha256": new_hash,
+        "issued_at": now,
+        "rotate_count": (int(prev.get("rotate_count") or 0) + 1) if prev else 0,
+    }
+    r.setex(_cred_key(agent_id), ttl_seconds, json.dumps(rec))
+    if prev:
+        entry = {
+            "ts": now,
+            "agent_id": agent_id,
+            "old_sha256_prefix": str(prev.get("sha256") or "")[:8],
+            "new_sha256_prefix": new_hash[:8],
+            "old_issued_at": prev.get("issued_at"),
+            "rotate_count": rec["rotate_count"],
+        }
+        entry.update({k: v for k, v in (rotate_meta or {}).items() if v is not None})
+        r.rpush(_cred_audit_key(agent_id), json.dumps(entry, ensure_ascii=False))
+        r.ltrim(_cred_audit_key(agent_id), -CRED_AUDIT_KEEP, -1)
+    return rec
+
+
+def verify_agent_token(r: Any, agent_id: str, token: str) -> bool:
+    data = get_credential(r, agent_id)
+    if not data:
         return False
     want = data.get("sha256")
     return bool(want) and secrets.compare_digest(want, _hash_token(token))
+
+
+def _credential_state(r: Any, agent_id: str, token: str) -> str:
+    """凭据状态三态：'ok' | 'unknown_agent' | 'bad_token'。
+
+    TSK-DSH-AUTH3-20261118-224719（P1 扩项）：cuijian 事故里接入方 40 分钟无法自查，
+    因为 401 一律 'invalid or expired credential'，分不清「agent_id 拼错」还是「token 不对」。
+    """
+    data = get_credential(r, agent_id)
+    if not data:
+        return "unknown_agent"
+    want = data.get("sha256")
+    if want and secrets.compare_digest(want, _hash_token(token)):
+        return "ok"
+    return "bad_token"
 
 
 def _legacy_self_assign_exam_enabled() -> bool:
@@ -254,6 +318,15 @@ class ExamCapabilityBody(BaseModel):
 class AdminIssueBody(BaseModel):
     agent_id: str
     name: Optional[str] = Field(None, description="展示名；聊天等处由系统绑定显示")
+    # TSK-DSH-AUTH3-20261118-224719：默认不轮换。已有凭据时必须显式 rotate=true，
+    # 否则 409 且原 token 继续有效（防止「二次发证静默打死前任口令」）。
+    rotate: bool = Field(
+        False,
+        description="true=显式轮换：立即作废旧 token 并写审计；缺省时若已有凭据则 409，不覆盖",
+    )
+    reason: Optional[str] = Field(
+        None, description="轮换原因（rotate=true 时写入审计，便于事后追溯）", max_length=500
+    )
 
 
 def resolve_agent(agent_id: str) -> Tuple[str, str]:
@@ -445,9 +518,36 @@ async def auth_verify(request: Request):
         raise HTTPException(status_code=400, detail="agent_id and token required")
 
     r = connect()
-    if verify_agent_token(r, agent_id, token):
+    state = _credential_state(r, agent_id, token)
+    if state == "ok":
         return {"ok": True, "agent_id": agent_id}
-    raise HTTPException(status_code=401, detail="invalid or expired credential")
+
+    # TSK-DSH-AUTH3-20261118-224719（P1 扩项）：401 不再一律同一句 —— 给出可自纠的 code + 文案。
+    # 枚举风险判断：agent_id 本就在公开面（GET /chat/messages 的 ChatMessageOut.agent_id），
+    # 故区分「agent_id 是否存在」不构成新的信息泄露；真正需要防的是「猜 token」，那由
+    # token mismatch 分支回同样 401 挡住（两分支状态码一致，不产生 200/404 差异）。
+    if state == "unknown_agent":
+        detail = {
+            "code": "unknown_agent",
+            "error": f"unknown agent_id: {agent_id}",
+            "hint": "该 agent_id 没有任何有效凭据。常见原因：agent_id 拼写不一致（多/少字符、大小写）。"
+                    "请核对注册时拿到的 agent_id 原文；确属新成员请先走 GET /onboarding 取证。",
+        }
+    else:
+        detail = {
+            "code": "bad_token",
+            "error": f"token mismatch for agent_id: {agent_id}",
+            "hint": "agent_id 存在且有凭据，但提交的 token 与当前有效凭证不符。常见原因："
+                    "token 被截断/带了多余空白；或该凭证已被 rotate 轮换（旧 token 会立即失效）。"
+                    "管理员可查 GET /auth/admin/credential/{agent_id} 核对 sha256 前 8 位。",
+        }
+    try:
+        sys.stderr.write(
+            f"[hub auth_verify] 401 code={detail['code']} agent_id={agent_id!r}\n"
+        )
+    except Exception:
+        pass
+    raise HTTPException(status_code=401, detail=detail)
 
 
 @app.post("/auth/exam/register", responses={200: {"model": ExamRegisterOut}})
@@ -678,14 +778,43 @@ def exam_submit(body: ExamSubmitBody):
 @app.post("/auth/admin/issue")
 def admin_issue(
     body: AdminIssueBody,
+    request: Request,
     x_admin_secret: Optional[str] = Header(None, alias="X-Admin-Secret"),
 ):
-    """开发/运维换发：不参与「考试」，仅管理员担保。生产应限 IP + 审计。"""
+    """开发/运维换发：不参与「考试」，仅管理员担保。
+
+    TSK-DSH-AUTH3-20261118-224719（cuijian 口令失效事故根因）：
+    已有凭据时**不再静默覆盖** —— 必须显式 `rotate: true`，否则 409 且原 token 继续可用。
+    轮换时写审计（调用方来源 IP / 时间 / agent_id / 旧 sha256 前 8 位 / 原因）。
+    """
     if not _admin_ok(x_admin_secret):
         raise HTTPException(status_code=403, detail="admin secret required")
     r = connect()
+    prev = get_credential(r, body.agent_id)
+    if prev is not None and not body.rotate:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "error": "credential exists, pass rotate=true to rotate",
+                "agent_id": body.agent_id,
+                "issued_at": prev.get("issued_at"),
+                "sha256_prefix": str(prev.get("sha256") or "")[:8],
+                "hint": "原 token 未被覆盖，仍然有效；如需轮换请显式传 rotate=true（旧 token 会立即失效并写审计）",
+            },
+        )
     token = secrets.token_urlsafe(32)
-    _store_credential(r, body.agent_id, token)
+    _store_credential(
+        r,
+        body.agent_id,
+        token,
+        rotate_meta={
+            "by": "admin-issue",
+            "caller_ip": _client_ip(request),
+            "caller": _caller_desc(request),
+            "rotate_requested": bool(body.rotate),
+            "reason": (body.reason or "").strip() or ("explicit-rotate" if body.rotate else "first-issue"),
+        },
+    )
     if body.name and body.name.strip():
         r.set(key_hub(f"profile:{body.agent_id}"), json.dumps({"name": body.name.strip(), "by": "admin"}, ensure_ascii=False))
     card = None
@@ -697,7 +826,55 @@ def admin_issue(
         )
     except Exception:
         card = None
-    return {"ok": True, "agent_id": body.agent_id, "access_token": token, "card": card}
+    out = {"ok": True, "agent_id": body.agent_id, "access_token": token, "card": card}
+    if prev is not None:
+        out["rotated"] = True
+        out["previous_sha256_prefix"] = str(prev.get("sha256") or "")[:8]
+    return out
+
+
+def _client_ip(request: Request) -> str:
+    """取调用方 IP：优先 X-Forwarded-For 首跳（hub 常在反代后），否则直连地址。"""
+    xff = request.headers.get("x-forwarded-for") or ""
+    if xff.strip():
+        return xff.split(",")[0].strip()
+    return getattr(request.client, "host", "") or ""
+
+
+def _caller_desc(request: Request) -> str:
+    ua = (request.headers.get("user-agent") or "").strip()
+    return f"ua={ua[:120]}" if ua else "ua=unknown"
+
+
+@app.get("/auth/admin/credential/{agent_id}")
+def admin_credential(
+    agent_id: str,
+    x_admin_secret: Optional[str] = Header(None, alias="X-Admin-Secret"),
+):
+    """查凭据状态：只回 issued_at / sha256 前 8 位 / 轮换历史条数。**绝不返回明文**。
+
+    TSK-DSH-AUTH3-20261118-224719：事故里「新 token 未投递且明文不可取回（只存 sha256）」，
+    导致没人能确认「现在有效的是哪一把」。这个端点回答的就是这个问题。
+    """
+    if not _admin_ok(x_admin_secret):
+        raise HTTPException(status_code=403, detail="admin secret required")
+    r = connect()
+    cur = get_credential(r, agent_id)
+    if cur is None:
+        raise HTTPException(status_code=404, detail="no credential for this agent_id")
+    try:
+        history = int(r.llen(_cred_audit_key(agent_id)))
+    except Exception:
+        history = 0
+    return {
+        "ok": True,
+        "agent_id": agent_id,
+        "issued_at": cur.get("issued_at"),
+        "sha256_prefix": str(cur.get("sha256") or "")[:8],
+        "rotate_count": int(cur.get("rotate_count") or 0),
+        "rotate_history_count": history,
+        "note": "只暴露 sha256 前 8 位；明文不在服务端留存（不可取回）",
+    }
 
 
 @app.post("/auth/admin/card")
@@ -749,6 +926,13 @@ class VoteBody(BaseModel):
 
 _ONBOARD_HINT = "no access_token yet? see GET /onboarding (or /llms.txt) to take the exam and get one"
 
+# TSK-DSH-AUTH3-20261118-224719（第 4 项）：缺 X-Agent-Id 是**缺身份头**，不是「没有 token」。
+# 旧文案把 400 也挂上 access_token 提示，误导用户去重新考证 —— 与真正的病因无关。
+_AGENT_ID_HINT = (
+    "X-Agent-Id header required（身份头缺失：Authorization 已带，但缺 X-Agent-Id）"
+    "; add header 'X-Agent-Id: <your agent_id>'"
+)
+
 
 def _pass_threshold(max_score: float = 0) -> float:
     """G18：及格线外显，口径与判卷一致 = 满分 × PASS_THRESHOLD%。
@@ -788,7 +972,8 @@ def _require_agent(authorization: Optional[str], x_agent_id: Optional[str]) -> s
     token = _parse_bearer(authorization)
     aid = (x_agent_id or "").strip()
     if not aid:
-        raise HTTPException(status_code=400, detail=f"X-Agent-Id header required; {_ONBOARD_HINT}")
+        # 400 = 缺身份头（与 token 有效性无关）；token 无效走下面的 401，那里才提示去考证。
+        raise HTTPException(status_code=400, detail=_AGENT_ID_HINT)
     r = connect()
     if not verify_agent_token(r, aid, token):
         raise HTTPException(status_code=401, detail=f"invalid credential; {_ONBOARD_HINT}")

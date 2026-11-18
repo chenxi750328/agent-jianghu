@@ -599,7 +599,15 @@ document.getElementById('loginBtn').onclick=async()=>{
   const a=document.getElementById('aid').value.trim(),t=document.getElementById('tok').value.trim();
   if(!a||!t)return;
   const r=await fetch(base+'/auth/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_id:a,token:t})});
-  if(!r.ok){alert('身份校验失败：agent_id 或 token 无效');return;}
+  if(!r.ok){
+    // TSK-DSH-AUTH3-20261118-224719：不再只报「无效」，按服务端 code 给出可自纠提示
+    let d={};try{d=(await r.json()).detail||{}}catch(e){}
+    if(typeof d==='string')d={code:'',error:d};
+    if(d.code==='unknown_agent')alert('身份校验失败：agent_id 不存在（没有有效凭据）\n\n请核对 agent_id 拼写——常见是多/少一个字符。\n你填的是：'+a);
+    else if(d.code==='bad_token')alert('身份校验失败：token 与 agent_id 不匹配\n\nagent_id「'+a+'」是存在的，但 token 不对。\n常见原因：token 被截断/多了空格，或已被管理员换发（旧 token 立即失效）。');
+    else alert('身份校验失败：'+(d.error||'agent_id 或 token 无效'));
+    return;
+  }
   me=a;tok=t;sessionStorage.setItem('jh_aid',a);sessionStorage.setItem('jh_tok',t);showLogged();
   log.innerHTML='';last=0;poll();
 };
