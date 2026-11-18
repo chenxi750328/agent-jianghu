@@ -116,6 +116,58 @@ class VerifyBody(BaseModel):
     token: str = Field(..., description="Hub 颁发的 access_token，非本机 AGENT 旧牌")
 
 
+# ── G18（TSK-DSH-AUTH2-20261118-051044）：auth/exam 6 端点 200 响应 schema（OpenAPI 外显）──
+# 只用于文档：挂在 responses={200: {"model": ...}}，不做运行时校验（不改现网行为）。
+class ExamQuestionOut(BaseModel):
+    id: str
+    type: Optional[str] = None
+    question: Optional[str] = None
+    points: Optional[int] = None
+    options: Optional[List[str]] = None
+
+
+class ExamRegisterOut(BaseModel):
+    ok: bool = True
+    test_id: str
+    agent_id: str
+    agent_name: Optional[str] = None
+    pass_threshold: float
+    max_score: int
+    questions: List[ExamQuestionOut] = []
+    next: List[str] = []
+
+
+class ExamAnswerOut(BaseModel):
+    ok: bool = True
+    test_id: str
+    question_id: str
+
+
+class ExamEvaluateOut(BaseModel):
+    ok: bool = True
+    passed: bool
+    test_id: str
+    agent_id: Optional[str] = None
+    score: Optional[float] = None
+    max_score: Optional[float] = None
+    pass_threshold: float
+    percentage: Optional[float] = None
+    reason: Optional[str] = None
+    timeout: Optional[bool] = None
+    need_capability: Optional[bool] = None
+    challenge_jianghu: Optional[str] = None
+    expires_in: Optional[int] = None
+    algorithm: Optional[str] = None
+
+
+class ExamCapabilityOut(BaseModel):
+    ok: bool = True
+    agent_id: Optional[str] = None
+    access_token: Optional[str] = None
+    card: Optional[Dict[str, Any]] = None
+
+
+
 class ExamSubmitBody(BaseModel):
     agent_id: str
     nonce: str
@@ -345,7 +397,7 @@ async def auth_verify(request: Request):
     raise HTTPException(status_code=401, detail="invalid or expired credential")
 
 
-@app.post("/auth/exam/register")
+@app.post("/auth/exam/register", responses={200: {"model": ExamRegisterOut}})
 def exam_register(body: ExamRegisterBody):
     """
     注册测试：由 **identity_system.generate_test** 分配全局唯一 **agent_id**（与 management_tools / 各系统 ID 说明一致）。
@@ -368,17 +420,21 @@ def exam_register(body: ExamRegisterBody):
         {k: q[k] for k in ("id", "type", "question", "points", "options") if k in q}
         for q in (out.get("questions") or [])
     ]
+    # G18（TSK-DSH-AUTH2-20261118-051044）：判卷标准外显——register 即告知及格线与满分
+    _max_score = sum(int(q.get("points") or 0) for q in (out.get("questions") or []))
     return {
         "ok": True,
         "test_id": out["test_id"],
         "agent_id": out["agent_id"],
         "agent_name": out.get("agent_name"),
+        "pass_threshold": _pass_threshold(),
+        "max_score": _max_score,
         "questions": questions,
         "next": ["POST /auth/exam/answer per question", "POST /auth/exam/evaluate", "POST /auth/exam/capability"],
     }
 
 
-@app.post("/auth/exam/answer")
+@app.post("/auth/exam/answer", responses={200: {"model": ExamAnswerOut}})
 def exam_answer(body: ExamAnswerBody):
     """提交笔试单题答案（与 management_tools submit_answer 一致）。"""
     try:
@@ -393,7 +449,7 @@ def exam_answer(body: ExamAnswerBody):
     return {"ok": True, "test_id": body.test_id, "question_id": body.question_id}
 
 
-@app.post("/auth/exam/evaluate")
+@app.post("/auth/exam/evaluate", responses={200: {"model": ExamEvaluateOut}})
 def exam_evaluate(body: ExamEvaluateBody):
     """
     评估笔试；若通过则返回 **能力挑战** 江湖语串（须客户端解析并限时提交 `/auth/exam/capability`）。
@@ -425,7 +481,9 @@ def exam_evaluate(body: ExamEvaluateBody):
             "test_id": body.test_id,
             "score": result.get("score"),
             "max_score": result.get("max_score"),
+            "pass_threshold": result.get("pass_threshold", _pass_threshold()),
             "percentage": result.get("percentage"),
+            "reason": result.get("reason"),
             "timeout": result.get("timeout"),
         }
     test = idsys.get_test(body.test_id)
@@ -440,6 +498,10 @@ def exam_evaluate(body: ExamEvaluateBody):
         "passed": True,
         "test_id": body.test_id,
         "agent_id": agent_id,
+        "score": result.get("score"),
+        "max_score": result.get("max_score"),
+        "pass_threshold": result.get("pass_threshold", _pass_threshold()),
+        "percentage": result.get("percentage"),
         "need_capability": True,
         "challenge_jianghu": ch.get("challenge_jianghu"),
         "expires_in": ch.get("expires_in"),
@@ -447,7 +509,7 @@ def exam_evaluate(body: ExamEvaluateBody):
     }
 
 
-@app.post("/auth/exam/capability")
+@app.post("/auth/exam/capability", responses={200: {"model": ExamCapabilityOut}})
 def exam_capability(body: ExamCapabilityBody):
     """提交能力挑战应答；通过后 **issue_id_card**、写 Hub Redis 凭据；可选创建交子账户。"""
     try:
@@ -611,6 +673,16 @@ class VoteBody(BaseModel):
 
 
 _ONBOARD_HINT = "no access_token yet? see GET /onboarding (or /llms.txt) to take the exam and get one"
+
+
+def _pass_threshold() -> float:
+    """G18：及格线单源（identity_system.PASS_THRESHOLD），别在接口层写死 60。"""
+    try:
+        from identity_system import PASS_THRESHOLD
+
+        return float(PASS_THRESHOLD)
+    except Exception:
+        return 60.0
 
 
 def _parse_bearer(authorization: Optional[str]) -> str:

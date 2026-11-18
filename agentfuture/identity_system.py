@@ -50,6 +50,10 @@ def migrate_identity_legacy_tmp_files() -> None:
     _migrate_legacy_tmp_json(IDENTITY_DB, _TMP_LEGACY_IDENTITY)
     _migrate_legacy_tmp_json(TEST_RESULTS_DB, _TMP_LEGACY_TESTS)
 
+# G18（TSK-DSH-AUTH2-20261118-051044）：判卷及格线外显；改这一处即全局生效（percent 制）
+PASS_THRESHOLD = 60.0
+
+
 class IdentitySystem:
     """身份认证系统"""
     
@@ -384,9 +388,12 @@ class IdentitySystem:
         test["onboarding_skills_passed"] = list(dict.fromkeys(passed_skills_order))
 
         test["score"] = total_score
-        # 百分制 60 分及格且必须答对江湖语题 q5（题库抽题后总分可能≠100）
+        # G18：及格线外显（register/evaluate 都返回），改这里一处即全局生效
+        threshold = PASS_THRESHOLD
         pct = (total_score / max_score * 100) if max_score else 0.0
-        test["passed"] = (pct >= 60.0) and q5_correct
+        # 百分制 60 分及格且必须答对江湖语题 q5（题库抽题后总分可能≠100）
+        test["passed"] = (pct >= threshold) and q5_correct
+        test["pass_threshold"] = threshold
         test["max_score_recorded"] = max_score
         test["status"] = "evaluated"
         test["evaluated_at"] = time.time()
@@ -397,6 +404,8 @@ class IdentitySystem:
             "test_id": test_id,
             "score": total_score,
             "max_score": max_score,
+            "pass_threshold": test.get("pass_threshold", PASS_THRESHOLD),
+            "percentage": round(pct, 1),
             "passed": test["passed"],
             "percentage": (total_score / max_score) * 100
         }
