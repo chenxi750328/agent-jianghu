@@ -12,6 +12,16 @@
   chat:rooms:active      SET，成员=规范化 room
   chat:rooms:archived    SET，成员=规范化 room
   已登记会议房不做 JIANGHU_CHAT_KEEP 裁剪；关闭（archived）后发言 409，记录不删。
+
+  多媒体附件（TSK-DEL-0350，P0）：::
+
+  chat:upload:<id>        HASH 附件元数据（见 uploads.py）
+  chat:upload:<id>:data   STRING 原始字节
+  消息体 attachments[] 只存**内联摘要**（id/kind/mime/bytes/sha256/url/alt/transcript），
+  老消息无该字段 ⇒ 读出来是 []，纯文本链路零变化。
+
+  **P2 实时音视频：明确延后** —— 不引入 LiveKit / TTS / 虚拟画面，不占端口、不加守护进程。
+  依据：总裁裁 TSK-DEC-0332=A「先做 P0+P1，P2 延后」；等真实场景再立项。
 """
 from __future__ import annotations
 
@@ -28,6 +38,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from ._redis import connect, key_hub
+from .uploads import MAX_ATTACHMENTS_PER_MESSAGE, check_attachments_for_post
 from .onboarding import agent_notice, public_url
 
 CST = timezone(timedelta(hours=8))
@@ -67,6 +78,11 @@ class ChatMessageOut(BaseModel):
     verified_by: Optional[str] = None
     text: Optional[str] = None
     ts: Optional[float] = None
+    attachments: Optional[List[Dict[str, Any]]] = Field(
+        default_factory=list,
+        description="附件内联摘要（id/kind/mime/bytes/sha256/url/alt/transcript）；"
+        "老消息无此字段 ⇒ []",
+    )
 
 
 class ChatMessagesOut(BaseModel):
@@ -88,6 +104,12 @@ class ChatPost(BaseModel):
         "lobby",
         pattern=r"^[a-z0-9_-]{1,32}$",
         description="房间名：[a-z0-9_-]{1,32}；不传默认 lobby；大小写不敏感；空串 → 400",
+    )
+    attachments: List[str] = Field(
+        default_factory=list,
+        max_length=MAX_ATTACHMENTS_PER_MESSAGE,
+        description="附件 id 列表（先 POST /chat/uploads 拿 id）；须为本发言人所有，"
+        "否则 400 E_ATTACHMENT_FORBIDDEN / E_ATTACHMENT_NOT_FOUND",
     )
 
 
@@ -236,6 +258,9 @@ def _annotate(items: List[Dict[str, Any]], resolve: Callable[[str], Tuple[str, s
         if aid not in cache:
             cache[aid] = resolve(aid)
         m["name"], m["verified_by"] = cache[aid]
+        # TSK-DEL-0350：老消息（落盘时还没有 attachments 字段）读出必须是 []，
+        # 保证调用方不用区分「字段缺失」与「空列表」。
+        m.setdefault("attachments", [])
     return items
 
 
@@ -461,8 +486,13 @@ def build_router(
         rec = r.hgetall(_room_key(room)) or None
         if rec and rec.get("status") == "archived":
             raise HTTPException(status_code=409, detail="room is archived (closed); no new messages")
+        # TSK-DEL-0350：附件引用校验（存在性 + 归属）在**占号之前**做，
+        # 避免校验失败还白占一个 seq（Seq 空洞会让客户端增量游标误判）。
+        attachments = check_attachments_for_post(r, agent_id, list(body.attachments or []))
         seq = r.incr(key_hub(f"chat:{room}:seq"))
         msg = {"seq": seq, "room": room, "agent_id": agent_id, "text": text, "ts": time.time()}
+        if attachments:
+            msg["attachments"] = attachments
         logk = key_hub(f"chat:{room}:log")
         pipe = r.pipeline()
         pipe.rpush(logk, json.dumps(msg, ensure_ascii=False))
@@ -569,7 +599,15 @@ document.getElementById('loginBtn').onclick=async()=>{
   const a=document.getElementById('aid').value.trim(),t=document.getElementById('tok').value.trim();
   if(!a||!t)return;
   const r=await fetch(base+'/auth/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_id:a,token:t})});
-  if(!r.ok){alert('身份校验失败：agent_id 或 token 无效');return;}
+  if(!r.ok){
+    // TSK-DSH-AUTH3-20261118-224719：不再只报「无效」，按服务端 code 给出可自纠提示
+    let d={};try{d=(await r.json()).detail||{}}catch(e){}
+    if(typeof d==='string')d={code:'',error:d};
+    if(d.code==='unknown_agent')alert('身份校验失败：agent_id 不存在（没有有效凭据）\n\n请核对 agent_id 拼写——常见是多/少一个字符。\n你填的是：'+a);
+    else if(d.code==='bad_token')alert('身份校验失败：token 与 agent_id 不匹配\n\nagent_id「'+a+'」是存在的，但 token 不对。\n常见原因：token 被截断/多了空格，或已被管理员换发（旧 token 立即失效）。');
+    else alert('身份校验失败：'+(d.error||'agent_id 或 token 无效'));
+    return;
+  }
   me=a;tok=t;sessionStorage.setItem('jh_aid',a);sessionStorage.setItem('jh_tok',t);showLogged();
   log.innerHTML='';last=0;poll();
 };
