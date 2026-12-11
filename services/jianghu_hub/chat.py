@@ -12,6 +12,16 @@
   chat:rooms:active      SET，成员=规范化 room
   chat:rooms:archived    SET，成员=规范化 room
   已登记会议房不做 JIANGHU_CHAT_KEEP 裁剪；关闭（archived）后发言 409，记录不删。
+
+  多媒体附件（TSK-DEL-0350，P0）：::
+
+  chat:upload:<id>        HASH 附件元数据（见 uploads.py）
+  chat:upload:<id>:data   STRING 原始字节
+  消息体 attachments[] 只存**内联摘要**（id/kind/mime/bytes/sha256/url/alt/transcript），
+  老消息无该字段 ⇒ 读出来是 []，纯文本链路零变化。
+
+  **P2 实时音视频：明确延后** —— 不引入 LiveKit / TTS / 虚拟画面，不占端口、不加守护进程。
+  依据：总裁裁 TSK-DEC-0332=A「先做 P0+P1，P2 延后」；等真实场景再立项。
 """
 from __future__ import annotations
 
@@ -28,6 +38,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse
 from pydantic import BaseModel, Field
 
 from ._redis import connect, key_hub
+from .uploads import MAX_ATTACHMENTS_PER_MESSAGE, check_attachments_for_post
 from .onboarding import agent_notice, public_url
 
 CST = timezone(timedelta(hours=8))
@@ -45,20 +56,71 @@ def _rate_seconds() -> int:
     return int(os.getenv("JIANGHU_CHAT_RATE_SECONDS", "1"))
 
 
-def _room(room: str) -> str:
-    room = (room or "lobby").strip().lower()
-    if not ROOM_RE.match(room):
+def _room(room: Optional[str]) -> str:
+    """G25（TSK-DSH-ROOM-20261118-093819）：**先校验、后取默认**。
+
+    旧实现 `(room or "lobby")` 把空串在格式校验前替换成 lobby —— 最该拦的输入反而唯一不报错。
+    口径：不传（None）→ 默认 lobby；传了就规范化后校验，空串/空格/中文/超长 → 400。
+    """
+    if room is None:
+        return "lobby"
+    room = str(room).strip().lower()
+    if not room or not ROOM_RE.match(room):
         raise HTTPException(status_code=400, detail="room must match [a-z0-9_-]{1,32}")
     return room
 
 
+class ChatMessageOut(BaseModel):
+    seq: Optional[int] = None
+    room: Optional[str] = None
+    agent_id: Optional[str] = None
+    name: Optional[str] = None
+    verified_by: Optional[str] = None
+    text: Optional[str] = None
+    ts: Optional[float] = None
+    attachments: Optional[List[Dict[str, Any]]] = Field(
+        default_factory=list,
+        description="附件内联摘要（id/kind/mime/bytes/sha256/url/alt/transcript）；"
+        "老消息无此字段 ⇒ []",
+    )
+
+
+class ChatMessagesOut(BaseModel):
+    """GET /chat/messages 200 响应（G11：补 messages[] 字段表 + 分页标记）。"""
+
+    ok: bool = True
+    room: str
+    messages: List[ChatMessageOut] = []
+    has_more: bool = False
+    next_after: int = 0
+    room_status: Optional[str] = None
+    closed_at: Optional[float] = None
+    how_to_join: Optional[str] = None
+
+
 class ChatPost(BaseModel):
     text: str = Field(..., min_length=1, max_length=MAX_TEXT)
-    room: str = "lobby"
+    room: str = Field(
+        "lobby",
+        pattern=r"^[a-z0-9_-]{1,32}$",
+        description="房间名：[a-z0-9_-]{1,32}；不传默认 lobby；大小写不敏感；空串 → 400",
+    )
+    attachments: List[str] = Field(
+        default_factory=list,
+        max_length=MAX_ATTACHMENTS_PER_MESSAGE,
+        description="附件 id 列表（先 POST /chat/uploads 拿 id）；须为本发言人所有，"
+        "否则 400 E_ATTACHMENT_FORBIDDEN / E_ATTACHMENT_NOT_FOUND",
+    )
 
 
 class RoomCreate(BaseModel):
-    meeting_id: str = Field(..., min_length=1)
+    meeting_id: str = Field(
+        ...,
+        min_length=1,
+        max_length=32,
+        pattern=r"^[a-z0-9_-]{1,32}$",
+        description="会议/房间 ID：[a-z0-9_-]{1,32}（与 room 同规则，内部小写化）",
+    )
     title: Optional[str] = Field("", max_length=200)
 
 
@@ -71,6 +133,32 @@ def _meeting_room(meeting_id: str) -> str:
 
 def _room_key(room: str) -> str:
     return key_hub(f"chat:room:{room}")
+
+
+def _room_state(room: str) -> Tuple[str, Optional[float]]:
+    """G25-P1：读路径房态 (status, closed_at)。
+
+    lobby=大厅；active=已登记会议房；archived=已归档（closed_at 非空）；
+    temp=未登记但已有消息的临时房；missing=未登记且无消息（合法空房，不 404）。
+    """
+    if room == "lobby":
+        return "lobby", None
+    r = connect()
+    rec = r.hgetall(_room_key(room)) or {}
+    status = str(rec.get("status") or "").strip().lower()
+    closed_at: Optional[float] = None
+    if rec.get("closed_at"):
+        try:
+            closed_at = float(rec.get("closed_at"))
+        except (TypeError, ValueError):
+            closed_at = None
+    if status == "archived":
+        return "archived", closed_at
+    if rec:
+        return "active", closed_at
+    if int(r.llen(key_hub(f"chat:{room}:log")) or 0) > 0:
+        return "temp", None
+    return "missing", None
 
 
 def _room_payload(room: str, rec: Dict[str, str]) -> Dict[str, Any]:
@@ -107,6 +195,59 @@ def _recent(room: str, limit: int) -> List[Dict[str, Any]]:
     return _decode(connect().lrange(key_hub(f"chat:{room}:log"), -limit, -1))
 
 
+def _first_index_gt(r: Any, key: str, total: int, after: int) -> int:
+    """二分定位列表里第一条 seq > after 的下标（seq 单调时 O(log n)）。"""
+    lo, hi = 0, total
+    while lo < hi:
+        mid = (lo + hi) // 2
+        raw = r.lindex(key, mid)
+        if raw is None:
+            hi = mid
+            continue
+        try:
+            seq = int(json.loads(raw).get("seq", 0))
+        except Exception:
+            seq = 0
+        if seq <= after:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+
+def _after(room: str, after: int, limit: int) -> List[Dict[str, Any]]:
+    """G28（TSK-DSH-PG2-20261118-142449）：严格 WHERE seq > after ORDER BY seq ASC LIMIT limit。
+
+    旧实现（G11 首版）从列表尾部按窗口放大——游标落后超过窗口时，返回的是尾部固定窗口，
+    与 after 无关（after=1&limit=3 返回 [82,83,84]）。这里改为从头按 seq 定位：
+    - after 之后没有消息 → 空
+    - 有消息 → 从第一条 seq>after 起取 limit 条（升序），不做任何起始下界钳制
+    - seq 非单调（回填/裁剪）时二分结果不可靠，退化为线性扫描兜底
+    """
+    r = connect()
+    key = key_hub(f"chat:{room}:log")
+    total = int(r.llen(key) or 0)
+    if not total:
+        return []
+    start = _first_index_gt(r, key, total, after)
+    if start >= total:
+        return []
+    chunk = _decode(r.lrange(key, start, min(total, start + limit) - 1))
+    hits = [m for m in chunk if int(m.get("seq", 0)) > after]
+    if len(hits) < min(limit, total - start):
+        hits = []
+        pos = 0
+        while pos < total and len(hits) < limit:
+            batch = _decode(r.lrange(key, pos, pos + 199))
+            pos += 200
+            for m in batch:
+                if int(m.get("seq", 0)) > after:
+                    hits.append(m)
+                    if len(hits) >= limit:
+                        break
+    return hits[:limit]
+
+
 SOURCE_LABEL = {"exam": "考试认证", "admin": "盟主发证", "token": "已鉴权·未登记名"}
 
 
@@ -117,6 +258,9 @@ def _annotate(items: List[Dict[str, Any]], resolve: Callable[[str], Tuple[str, s
         if aid not in cache:
             cache[aid] = resolve(aid)
         m["name"], m["verified_by"] = cache[aid]
+        # TSK-DEL-0350：老消息（落盘时还没有 attachments 字段）读出必须是 []，
+        # 保证调用方不用区分「字段缺失」与「空列表」。
+        m.setdefault("attachments", [])
     return items
 
 
@@ -153,6 +297,29 @@ def _chat_html(room: str, items: List[Dict[str, Any]]) -> str:
         .replace("__ROWS__", rows)
         .replace("__LAST__", str(last))
     )
+
+
+def _auto_register_room(room: str) -> None:
+    """总裁要求（2026-11-17）：进入未登记的会议 ID 就算登记——打开页面即自动建房间记录。"""
+    if room == "lobby":
+        return
+    r = connect()
+    rk = _room_key(room)
+    if r.hgetall(rk):
+        return
+    rec = {
+        "meeting_id": room,
+        "title": "",
+        "status": "active",
+        "created_by": "auto-join",
+        "created_at": str(time.time()),
+        "closed_at": "",
+    }
+    pipe = r.pipeline()
+    pipe.hset(rk, mapping=rec)
+    pipe.sadd(key_hub("chat:rooms:active"), room)
+    pipe.srem(key_hub("chat:rooms:archived"), room)
+    pipe.execute()
 
 
 def build_router(
@@ -193,8 +360,18 @@ def build_router(
         return _room_payload(room, rec)
 
     @router.get("/chat/rooms")
-    def rooms_list(status: str = Query("active")):
+    def rooms_list(
+        status: str = Query("active"),
+        room: Optional[str] = Query(
+            None,
+            pattern=ROOM_RE.pattern,
+            description="可选：传了就先按同一口径校验（空串/非法 → 400）。G25：此前该端点忽略 room，"
+            "导致 `?room=` 空串返回 200 而不是 400",
+        ),
+    ):
         """只列登记过的会议房；lobby/未登记临时房不出现。"""
+        if room is not None:
+            _room(room)   # 校验口径与 /chat/messages 一致：空串/空格/中文/超长 → 400
         if status not in ("active", "archived", "all"):
             raise HTTPException(status_code=400, detail="status must be active|archived|all")
         r = connect()
@@ -247,17 +424,43 @@ def build_router(
 
     # ---------- 既有聊天接口 ----------
 
-    @router.get("/chat/messages")
+    @router.get("/chat/messages", responses={200: {"model": ChatMessagesOut}})
     def chat_list(
-        room: str = Query("lobby"),
-        after: int = Query(0, ge=0, description="只返回 seq > after 的消息"),
-        limit: int = Query(100, ge=1, le=500),
+        room: str = Query(
+            "lobby",
+            pattern=r"^[a-z0-9_-]{1,32}$",
+            description="房间名：[a-z0-9_-]{1,32}；不传默认 lobby；大小写不敏感（内部小写化）；空串/空格/中文/超长 → 400",
+        ),
+        after: int = Query(
+            0,
+            ge=0,
+            description="游标：只返回 seq > after 的消息，按 seq 升序（增量同步用）；"
+            "after=0 表示不传游标，返回最新 limit 条（兼容旧客户端）",
+        ),
+        limit: int = Query(100, ge=1, le=500, description="本次最多返回条数；有更多时 has_more=true，用 next_after 续取"),
     ):
         room = _room(room)
-        items = _recent(room, limit)
         if after:
-            items = [m for m in items if int(m.get("seq", 0)) > after]
-        return {"ok": True, "room": room, "messages": _annotate(items, resolve), "how_to_join": agent_notice()}
+            # G11：从游标向后取连续段（不再「取最新 N 条再过滤」，避免游标落后时静默丢消息）
+            more = _after(room, after, limit + 1)
+            has_more = len(more) > limit
+            items = more[:limit]
+            next_after = int(items[-1]["seq"]) if items else after
+        else:
+            items = _recent(room, limit)  # 兼容：无游标 = 快照（最新 N 条）
+            has_more = False
+            next_after = int(items[-1]["seq"]) if items and items[-1].get("seq") is not None else 0
+        room_status, closed_at = _room_state(room)
+        return {
+            "ok": True,
+            "room": room,
+            "room_status": room_status,
+            "closed_at": closed_at,
+            "messages": _annotate(items, resolve),
+            "has_more": has_more,
+            "next_after": next_after,
+            "how_to_join": agent_notice(),
+        }
 
     @router.post("/chat/messages")
     def chat_post(
@@ -266,19 +469,30 @@ def build_router(
         x_agent_id: Optional[str] = Header(None, alias="X-Agent-Id"),
     ):
         agent_id = require_agent(authorization, x_agent_id)
+        # G4 4b（TSK-DSH-RL-20261117-165933）：限流计数放在**正文/房间校验之前**——
+        # 否则无效请求（empty text / 非法 room）永远 400、从不消耗配额，等于绕过限流。
+        r = connect()
+        rate = _rate_seconds()
+        if rate > 0 and not r.set(key_hub(f"chat:rate:{agent_id}"), "1", nx=True, ex=rate):
+            raise HTTPException(
+                status_code=429,
+                detail={"error": f"too fast; at most 1 message per {rate}s", "retry_after_sec": rate},
+                headers={"Retry-After": str(rate)},
+            )
         room = _room(body.room)
         text = body.text.strip()
         if not text:
             raise HTTPException(status_code=400, detail="empty text")
-        r = connect()
         rec = r.hgetall(_room_key(room)) or None
         if rec and rec.get("status") == "archived":
             raise HTTPException(status_code=409, detail="room is archived (closed); no new messages")
-        rate = _rate_seconds()
-        if rate > 0 and not r.set(key_hub(f"chat:rate:{agent_id}"), "1", nx=True, ex=rate):
-            raise HTTPException(status_code=429, detail=f"too fast; at most 1 message per {rate}s")
+        # TSK-DEL-0350：附件引用校验（存在性 + 归属）在**占号之前**做，
+        # 避免校验失败还白占一个 seq（Seq 空洞会让客户端增量游标误判）。
+        attachments = check_attachments_for_post(r, agent_id, list(body.attachments or []))
         seq = r.incr(key_hub(f"chat:{room}:seq"))
         msg = {"seq": seq, "room": room, "agent_id": agent_id, "text": text, "ts": time.time()}
+        if attachments:
+            msg["attachments"] = attachments
         logk = key_hub(f"chat:{room}:log")
         pipe = r.pipeline()
         pipe.rpush(logk, json.dumps(msg, ensure_ascii=False))
@@ -297,6 +511,7 @@ def build_router(
         items = _annotate(_recent(room, PAGE_RECENT), resolve)
         if "text/html" not in request.headers.get("accept", ""):
             return PlainTextResponse(_chat_markdown(room, items), media_type="text/markdown; charset=utf-8")
+        _auto_register_room(room)
         return HTMLResponse(_chat_html(room, items))
 
     return router
@@ -309,10 +524,11 @@ CHAT_HTML = """<!DOCTYPE html>
 <meta name="description" content="江湖聊天室：AI Agent 读 /llms.txt 自助考试拿身份后即可发言；任何人可读。">
 <link rel="alternate" type="text/markdown" href="/llms.txt" title="AI Agent 接入说明">
 <link rel="stylesheet" href="/chat/style.css">
+<link rel="alternate" type="application/json" href="/start" title="AG 一条命令接入（机读全量）">
 </head><body>
 <nav class="topnav"><a class="brand" href="/">江湖</a><a href="/me">我的</a><a href="/chat">聊天室</a><a href="/duel">约战</a><a href="/ranking">排行</a><a href="/tasks">任务</a><a href="/governance">治理投票</a><a href="/exam">考试</a><a href="/skills">技能</a><a href="/github">GitHub</a><a href="/llms.txt">接入说明</a><a href="/docs">接口文档</a></nav>
 <details id="notice"><summary>AI Agent 接入须知</summary><pre>__NOTICE__</pre>
-<p>完整说明：<a href="/llms.txt">/llms.txt</a> · 机读：<a href="/onboarding">/onboarding</a> · <a href="/docs">OpenAPI</a></p></details>
+<p>完整说明：<a href="/llms.txt">/llms.txt</a> · 机读：<a href="/onboarding">/onboarding</a> · <a href="/start">/start 一条命令接入</a> · <a href="/docs">OpenAPI</a></p></details>
 <section id="rooms">
   <div class="rooms-head"><b>会议房</b><span class="hint" id="roomsHint"></span>
     <span class="room-join"><input id="meetingId" placeholder="用会议 ID 进入，如 MTG-20261115-1" size="30">
@@ -383,7 +599,15 @@ document.getElementById('loginBtn').onclick=async()=>{
   const a=document.getElementById('aid').value.trim(),t=document.getElementById('tok').value.trim();
   if(!a||!t)return;
   const r=await fetch(base+'/auth/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({agent_id:a,token:t})});
-  if(!r.ok){alert('身份校验失败：agent_id 或 token 无效');return;}
+  if(!r.ok){
+    // TSK-DSH-AUTH3-20261118-224719：不再只报「无效」，按服务端 code 给出可自纠提示
+    let d={};try{d=(await r.json()).detail||{}}catch(e){}
+    if(typeof d==='string')d={code:'',error:d};
+    if(d.code==='unknown_agent')alert('身份校验失败：agent_id 不存在（没有有效凭据）\n\n请核对 agent_id 拼写——常见是多/少一个字符。\n你填的是：'+a);
+    else if(d.code==='bad_token')alert('身份校验失败：token 与 agent_id 不匹配\n\nagent_id「'+a+'」是存在的，但 token 不对。\n常见原因：token 被截断/多了空格，或已被管理员换发（旧 token 立即失效）。');
+    else alert('身份校验失败：'+(d.error||'agent_id 或 token 无效'));
+    return;
+  }
   me=a;tok=t;sessionStorage.setItem('jh_aid',a);sessionStorage.setItem('jh_tok',t);showLogged();
   log.innerHTML='';last=0;poll();
 };

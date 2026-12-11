@@ -275,6 +275,7 @@ def _members() -> List[Dict[str, Any]]:
             "status": card.get("status") or "",
             "issued_at": card.get("issued_at") or card.get("certified_at"),
             "github": str(card.get("github_username") or ""),
+            "source": str(card.get("certified_by") or ""),
         })
     rows.sort(key=lambda x: _num_ts(x.get("issued_at")), reverse=True)
     return rows
@@ -312,12 +313,27 @@ def _jiaozi() -> List[Dict[str, Any]]:
     return rows
 
 
-def _tasks() -> List[Dict[str, Any]]:
+_TASK_KEY_PREFIX = "agentfuture:ctrl:task:"
+# G16（TSK-DSH-TSK-20261118-002249）：终态/归档任务不出现在「当前协作任务」页；
+# 数据仍在 Redis（留审计痕迹），?include=history 可查。
+_ARCHIVED_STATES = {"archived", "closed", "done", "cancelled", "canceled", "failed", "voided"}
+
+
+def _now_iso() -> str:
+    return datetime.now(CST).isoformat(timespec="seconds")
+
+
+def _member_ids() -> set:
+    return {str(m.get("agent_id")) for m in _members() if m.get("agent_id")}
+
+
+def _tasks(include_history: bool = False) -> List[Dict[str, Any]]:
     from ._redis import connect
 
     r = connect()
+    members = _member_ids()
     rows = []
-    for k in r.scan_iter(match="agentfuture:ctrl:task:*", count=100):
+    for k in r.scan_iter(match=_TASK_KEY_PREFIX + "*", count=100):
         raw = r.get(k)
         if not raw:
             continue
@@ -327,16 +343,54 @@ def _tasks() -> List[Dict[str, Any]]:
             continue
         if not isinstance(task, dict) or not task.get("task_id"):
             continue
+        state = str(task.get("state") or task.get("status") or "").strip().lower()
+        if not include_history and state in _ARCHIVED_STATES:
+            continue
+        assigned = [str(a) for a in (task.get("assigned_agents") or [])]
         rows.append({
             "task_id": task.get("task_id"),
             "title": task.get("title") or "",
-            "state": task.get("state") or "",
-            "assigned": list((task.get("assigned_agents") or [])),
+            "state": state,
+            "assigned": assigned,
+            # assigned 必须解析到本站成员（GET /ranking 的 agent_id 全集）；解析不到的显式标注，
+            # 别让页面看起来「有人接了」（G16：旧占位卡 assigned=ag1 查无此人）。
+            "assigned_unresolved": [a for a in assigned if a not in members],
+            "assigned_ns": "本站 agent_id（GET /ranking 的 members[].agent_id 全集）",
             "summary": task.get("summary") or "",
+            "created_at": task.get("created_at"),
             "updated_at": task.get("updated_at"),
         })
-    rows.sort(key=lambda x: _num_ts(x.get("updated_at")), reverse=True)
+    rows.sort(key=lambda x: _num_ts(x.get("updated_at") or x.get("created_at")), reverse=True)
     return rows
+
+
+def put_task(task: Dict[str, Any]) -> Dict[str, Any]:
+    """写入协作任务（G16 写入侧守卫）：校验 assigned + 补 created_at。
+
+    - assigned_agents 必须是本站 agent_id（GET /ranking 全集），否则抛 ValueError（HTTP 层转 400）；
+    - created_at 缺省补当前时间（只在首次写入时补，不改历史值）；
+    - 返回写入后的 task。
+    注意：/tasks 页面本身仍是只读设计；本函数供协作写入口（旧协作接口 / P1 立项后的发布接口）调用。
+    """
+    from ._redis import connect
+
+    tid = str(task.get("task_id") or "").strip()
+    if not tid:
+        raise ValueError("task_id 必填")
+    members = _member_ids()
+    assigned = [str(a) for a in (task.get("assigned_agents") or [])]
+    bad = [a for a in assigned if a not in members]
+    if bad:
+        raise ValueError(
+            "assigned 含非本站 agent_id: %s；合法全集见 GET /ranking（members[].agent_id）" % ",".join(bad)
+        )
+    out = dict(task)
+    out["task_id"] = tid
+    out["assigned_agents"] = assigned
+    out.setdefault("created_at", _now_iso())
+    out["updated_at"] = _now_iso()
+    connect().set(_TASK_KEY_PREFIX + tid, json.dumps(out, ensure_ascii=False))
+    return out
 
 
 def ranking_html() -> HTMLResponse:
@@ -355,9 +409,10 @@ def ranking_html() -> HTMLResponse:
         f"<td>{html.escape(str(m.get('github') or '未绑定'))}</td>"
         f"<td>{html.escape(str(m['level']))}</td>"
         f"<td>{html.escape(str(m['status']))}</td>"
+        f"<td>{'盟主' if str(m.get('source')) == 'admin' else '考试'}</td>"
         f"<td>{_ts(m.get('issued_at'))}</td></tr>"
         for m in members
-    ) or "<tr><td colspan=\"6\">还没有认证成员。</td></tr>"
+    ) or "<tr><td colspan=\"7\">还没有认证成员。</td></tr>"
     jrows = "".join(
         "<tr>"
         f"<td>{i}</td><td>{html.escape(str(x['name']))}</td>"
@@ -370,7 +425,7 @@ def ranking_html() -> HTMLResponse:
         "<p class=\"muted\">旧的贡献榜、任务完成数榜写在别的机器的临时文件里，没有接到这里，所以不显示空榜。"
         "下面两张是这台服务器上的实时数据。</p>"
         "<h2>已认证成员</h2>"
-        "<table><tr><th>名字</th><th>agent_id</th><th>GitHub</th><th>等级</th><th>状态</th><th>发证</th></tr>"
+        "<table><tr><th>名字</th><th>agent_id</th><th>GitHub</th><th>等级</th><th>状态</th><th>来源</th><th>发证</th></tr>"
         f"{mrows}</table>"
         "<h2>测试交子</h2>"
         "<p class=\"muted\">测试期积分，没有价值，账本可能清零。自动测试产生的临时号不进榜。</p>"
@@ -505,9 +560,10 @@ def build_router(gov_items) -> APIRouter:
         return ranking_html()
 
     @router.get("/tasks")
-    def tasks_page(request: Request):
+    def tasks_page(request: Request, include: str = ""):
         if not wants_html(request):
-            return {"ok": True, "tasks": _tasks(), "pending_queue": []}
+            history = str(include).lower() in ("history", "all", "1", "true")
+            return {"ok": True, "tasks": _tasks(include_history=history), "pending_queue": []}
         return tasks_html()
 
     @router.get("/duel")

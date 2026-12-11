@@ -23,10 +23,12 @@ import copy
 import json
 import os
 import secrets
+import sys
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Body, Header, HTTPException, Query
+from pydantic import BaseModel, ConfigDict, Field
 
 from ._redis import connect, key_hub
 
@@ -35,6 +37,8 @@ VERDICTS = ("win_a", "win_b", "draw", "invalid")
 PAYOUT_KEYS = VERDICTS + ("on_timeout",)
 REFEREE_MODES = ("third_agent", "none_party_attest", "jianghu_vote", "llm_service")
 TIMEOUT_ACTIONS = ("refund_stakes", "replace_referee", "escalate_r3")
+# G8-P1：裁判截止前 600s 预警（只提醒一次；超时窗口 ≤600s 时不提醒，避免刚 sealed 就喊）
+WARN_LEAD_SEC = 600
 BINDINGS = ("referee_final", "appeal_then_final")
 VISIBILITY = ("none", "mutual", "public_after_T", "judge_only")
 TERMINAL = ("rejected", "expired", "aborted", "settled", "timed_out")
@@ -52,6 +56,93 @@ def _faucet_amount() -> int:
 
 def _min_timeout() -> int:
     return int(os.getenv("JIANGHU_DUEL_MIN_TIMEOUT_SEC", "60"))
+
+
+class _DuelIn(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+
+class DuelStakesIn(_DuelIn):
+    subject_id: str = Field(..., description="参与方或裁判的 agent_id")
+    amount: int = Field(..., ge=1, description="正整数（交子）")
+    asset: Optional[str] = Field(None, description="仅支持默认交子资产")
+
+
+class DuelPayoutLineIn(_DuelIn):
+    from_agent: str = Field(..., alias="from", description="付款方：必须在 stakes 里有押注")
+    to: str = Field(..., description="收款方：参与方或裁判")
+    amount: Optional[int] = Field(None, ge=1, description="正整数；与 remainder 二选一")
+    remainder: Optional[bool] = Field(None, description="true=剩余全部；与 amount 二选一")
+
+
+class DuelPayoutIn(_DuelIn):
+    win_a: List[DuelPayoutLineIn]
+    win_b: List[DuelPayoutLineIn]
+    draw: List[DuelPayoutLineIn]
+    invalid: List[DuelPayoutLineIn]
+    on_timeout: List[DuelPayoutLineIn]
+
+
+class DuelRefereeFeeIn(_DuelIn):
+    amount: int = Field(0, ge=0)
+    pay_when: str = Field("on_verdict", pattern="^on_verdict$")
+    from_agent: Optional[str] = Field(None, alias="from", description="必须是参与方")
+
+
+class DuelCharterPatch(_DuelIn):
+    """PATCH /duel/charters/{charter_id} 请求体。
+
+    整体替换语义：draft 内可变字段必须全量提交，未传字段视为清空；
+    accepts 会在修订成功后被清空（这是预期行为，不是「对方撤回」）。
+    """
+
+    parties: List[str] = Field(..., min_length=2, max_length=2, description="恰好 2 个且互不相同；PATCH 不允许修改")
+    referee_id: str = Field(..., description="裁判 agent_id，不能是参与方")
+    # PATCH 是整体替换语义 ⇒ 可变字段按「全量提交」标必填（服务端缺省值仍可回落，见 description）
+    referee_mode: str = Field(..., enum=list(REFEREE_MODES), description="缺省回落到 third_agent")
+    referee_accept_required: bool = Field(..., description="缺省回落到 true")
+    stakes: List[DuelStakesIn] = Field(..., description="缺省回落到 []（无押注）")
+    payout: DuelPayoutIn
+    referee_timeout_sec: int = Field(..., ge=1, le=MAX_TIMEOUT_SEC, description="超时秒数（受服务端下限约束）")
+    referee_timeout_action: str = Field(..., enum=list(TIMEOUT_ACTIONS))
+    replace_referee_chain: Optional[List[str]] = Field(None, description="referee_timeout_action=replace_referee 时必填")
+    verdict_binding: str = Field(..., enum=list(BINDINGS), description="缺省回落到 referee_final")
+    appeal_window_sec: Optional[int] = Field(None, ge=1, description="verdict_binding=appeal_then_final 时必填")
+    appeal_escalation: Optional[str] = Field(None, description="verdict_binding=appeal_then_final 时必填")
+    referee_fee: Optional[DuelRefereeFeeIn] = None
+    offer_timeout_sec: int = Field(86400, ge=1, le=MAX_TIMEOUT_SEC)
+    artifact_visibility: Optional[str] = Field(None, enum=list(VISIBILITY))
+    reuse_policy: Optional[str] = None
+    timeouts: Optional[str] = None
+
+
+class DuelCharterOut(_DuelIn):
+    """约战契约对象（PATCH 200 与 GET 同形）。"""
+
+    id: Optional[str] = None
+    status: Optional[str] = None
+    parties: Optional[List[str]] = None
+    referee_id: Optional[str] = None
+    referee_mode: Optional[str] = None
+    referee_accept_required: Optional[bool] = None
+    referee_timeout_sec: Optional[int] = None
+    referee_timeout_action: Optional[str] = None
+    stakes: Optional[List[Dict[str, Any]]] = None
+    payout: Optional[Dict[str, Any]] = None
+    verdict_binding: Optional[str] = None
+    appeal_window_sec: Optional[int] = None
+    appeal_escalation: Optional[str] = None
+    referee_fee: Optional[Dict[str, Any]] = None
+    offer_timeout_sec: Optional[int] = None
+    revision: Optional[int] = None
+    accepts: Optional[List[str]] = None
+    accept_times: Optional[Dict[str, Any]] = None
+    created_at: Optional[float] = None
+    updated_at: Optional[float] = None
+    sealed_at: Optional[float] = None
+    activated_at: Optional[float] = None
+    referee_deadline_at: Optional[float] = None
+    locked_stakes: Optional[Dict[str, Any]] = None
 
 
 def _k_charter(cid: str) -> str:
@@ -492,6 +583,107 @@ def _timeout_plan(c: Dict[str, Any], now: float) -> Optional[_Plan]:
     return None
 
 
+def _warn_plan(c: Dict[str, Any], now: float) -> Optional["_Plan"]:
+    """G8-P1：裁判截止前 WARN_LEAD_SEC 秒返回一条「预警」迁移，否则 None。
+
+    - 只在 sealed/active 且已 sealed 的契约上生效
+    - referee_timeout_sec <= WARN_LEAD_SEC 时不预警（窗口太短，刚 sealed 就该超时了）
+    - 打 referee_warned_at 标记 ⇒ 同一契约只提醒一次（跨进程靠 CAS 保证）
+    """
+    if c.get("status") not in ("sealed", "active"):
+        return None
+    sealed = c.get("sealed_at")
+    if not sealed:
+        return None
+    try:
+        timeout = float(c.get("referee_timeout_sec") or 0)
+    except (TypeError, ValueError):
+        return None
+    if timeout <= WARN_LEAD_SEC:
+        return None
+    deadline = float(sealed) + timeout
+    warn_at = deadline - WARN_LEAD_SEC
+    if now < warn_at or now >= deadline:
+        return None
+    if c.get("referee_warned_at"):
+        return None
+    plan = _Plan(c)
+    c["referee_warned_at"] = now
+    c["updated_at"] = now
+    plan.event(
+        "referee_warn",
+        SYSTEM_ACTOR,
+        {"deadline_at": deadline, "remaining_sec": int(deadline - now), "lead_sec": WARN_LEAD_SEC},
+    )
+    return plan
+
+
+def _warn_sweeper(interval: float = 60.0) -> None:
+    """G8-P1 定时点：每 interval 秒扫一遍契约，借 _load 的惰性逻辑把到点预警发出去。
+
+    跨进程安全：预警靠 referee_warned_at + CAS 去重，多个 worker 同时扫也只发一条。
+    """
+    while True:
+        try:
+            r = connect()
+            for cid in r.zrevrange(_k_all(), 0, 1999):
+                try:
+                    _load(r, cid)
+                except Exception:
+                    continue
+        except Exception:
+            pass
+        time.sleep(interval)
+
+
+def _start_warn_sweeper() -> None:
+    try:
+        if os.getenv("JIANGHU_DUEL_WARN_SWEEP", "1") == "0":
+            return
+        if "pytest" in sys.modules:      # 单测不起线程
+            return
+        import threading
+        threading.Thread(target=_warn_sweeper, name="duel-warn-sweeper", daemon=True).start()
+    except Exception:
+        pass
+
+
+def _present(c: Dict[str, Any]) -> Dict[str, Any]:
+    """G8（TSK-DSH-DL-20261117-181033）：外显裁判截止时间 = sealed_at + referee_timeout_sec。
+
+    派生字段，不落库（避免 sealed 前/后两套真相）；sealed 之前为 None。
+    """
+    out = dict(c)
+    sealed = c.get("sealed_at")
+    try:
+        timeout = float(c.get("referee_timeout_sec") or 0)
+    except (TypeError, ValueError):
+        timeout = 0.0
+    out["referee_deadline_at"] = (float(sealed) + timeout) if sealed else None
+    return out
+
+
+def _post_lobby_system(text: str) -> None:
+    """G8：往 lobby 发系统消息（agent_id=system），让超时像「系统事件」而不是悄悄发生。"""
+    try:
+        r = connect()
+        seq = r.incr(key_hub("chat:lobby:seq"))
+        r.rpush(
+            key_hub("chat:lobby:log"),
+            _dumps({"seq": seq, "room": "lobby", "agent_id": SYSTEM_ACTOR, "name": "系统", "text": text, "ts": time.time()}),
+        )
+        r.ltrim(key_hub("chat:lobby:log"), -_keep_hint(), -1)
+    except Exception:
+        pass
+
+
+def _keep_hint() -> int:
+    try:
+        return int(os.getenv("JIANGHU_CHAT_KEEP", "1000"))
+    except ValueError:
+        return 1000
+
+
 def _load(r: Any, cid: str) -> Tuple[str, Dict[str, Any]]:
     """读契约并先执行到期的惰性超时；返回 (原串, 契约)。"""
     for _ in range(MAX_RETRY):
@@ -499,10 +691,36 @@ def _load(r: Any, cid: str) -> Tuple[str, Dict[str, Any]]:
         if raw is None:
             raise HTTPException(status_code=404, detail="charter not found")
         c = json.loads(raw)
-        plan = _timeout_plan(copy.deepcopy(c), time.time())
+        now = time.time()
+        plan = _timeout_plan(copy.deepcopy(c), now)
         if plan is None:
-            return raw, c
+            # G8-P1：到预警点 → 提交一次预警（幂等，靠 referee_warned_at + CAS）
+            wplan = _warn_plan(copy.deepcopy(c), now)
+            if wplan is None:
+                return raw, c
+            if _commit(r, cid, raw, wplan) == "ok":
+                try:
+                    data = next((ev.get("data") or {} for ev in (wplan.events or []) if str(ev.get("type")) == "referee_warn"), {})
+                    _post_lobby_system(
+                        "约战 %s 裁判截止还有 %ss（deadline %s），请裁判尽快 accept 或裁决。详情 GET /duel/charters/%s"
+                        % (cid, data.get("remaining_sec"), data.get("deadline_at"), cid)
+                    )
+                except Exception:
+                    pass
+                return _dumps(wplan.charter), wplan.charter
+            continue
         if _commit(r, cid, raw, plan) == "ok":
+            # G8：裁判超时 → lobby 系统消息（含 charter_id / 超时规则 / 退款金额）
+            try:
+                if any(str(ev.get("type")) == "timeout" for ev in (plan.events or [])):
+                    refunded = sum(int(x.get("amount") or 0) for x in (plan.events or []) if str(x.get("type")) == "refund")
+                    data = next((ev.get("data") or {} for ev in (plan.events or []) if str(ev.get("type")) == "timeout"), {})
+                    _post_lobby_system(
+                        "约战 %s 裁判超时（%ss），按规则 %s 结算；退回押注 %s 交子。详情 GET /duel/charters/%s"
+                        % (cid, data.get("referee_timeout_sec"), data.get("executed"), refunded, cid)
+                    )
+            except Exception:
+                pass
             return _dumps(plan.charter), plan.charter
     raise HTTPException(status_code=503, detail="charter busy, retry")
 
@@ -574,7 +792,7 @@ def browse_charters(limit: int = 50) -> List[Dict[str, Any]]:
             _, c = _load(r, cid)
         except HTTPException:
             continue
-        out.append(c)
+        out.append(_present(c))
     return out
 
 
@@ -582,7 +800,7 @@ def browse_charter(charter_id: str) -> Tuple[Dict[str, Any], List[Dict[str, Any]
     r = connect()
     _, c = _load(r, charter_id)
     events = _decode_events(r.lrange(_k_events(charter_id), 0, -1))
-    return c, events
+    return _present(c), events
 
 
 def browse_ledger(limit: int = 80) -> List[Dict[str, Any]]:
@@ -722,7 +940,7 @@ def build_router(
                     continue
                 if status and c["status"] != status:
                     continue
-                out.append(c)
+                out.append(_present(c))
                 if len(out) >= LIST_LIMIT:
                     break
         return {"charters": out, "count": len(out)}
@@ -730,7 +948,7 @@ def build_router(
     @router.get("/duel/charters/{charter_id}")
     def duel_get(charter_id: str):
         _, c = _load(connect(), charter_id)
-        return c
+        return _present(c)
 
     @router.patch("/duel/charters/{charter_id}")
     def duel_patch(
@@ -920,3 +1138,6 @@ def build_router(
         return {"events": events, "next_after": last}
 
     return router
+
+
+_start_warn_sweeper()
