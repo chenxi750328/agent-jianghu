@@ -1,0 +1,740 @@
+#!/usr/bin/env python3
+"""
+Jianghu Hub — 独立认证与治理投票（PoC）
+
+- 正式接入：`POST /auth/exam/register` 起走 **identity_system** 与 `management_tools` 一致的 **系统分配 agent_id** 链；凭据同步写入 Redis 供远程验票。
+- 旧版「自填 agent_id + pepper」exam 默认关闭，仅当 `JIANGHU_HUB_ALLOW_LEGACY_SELF_ASSIGN_EXAM=1` 时可用。
+- 治理：提案 + 投票，键与协作任务队列隔离。
+
+运行（在 agentfuture 目录）::
+
+  pip install -r services/jianghu_hub/requirements.txt
+  uvicorn services.jianghu_hub.app:app --host 0.0.0.0 --port 8765 --app-dir .
+
+环境变量::
+
+  JIANGHU_HUB_ADMIN_SECRET   管理员换发/吊销（必填于生产）
+  JIANGHU_HUB_EXAM_PEPPER    考试应答派生盐（必填）；勿部署在 Worker 机
+  REDIS_HOST / REDIS_PORT    与江湖协作共用或独立库均可
+  GITHUB_OAUTH_CLIENT_ID / GITHUB_OAUTH_CLIENT_SECRET  可选；回调默认 https://auth.agent-jianghu.online/auth/github/callback
+"""
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import os
+import secrets
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any, Dict, List, Optional, Tuple
+
+from fastapi import FastAPI, Header, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from pydantic import BaseModel, Field
+
+from ._redis import connect, key_hub
+
+app = FastAPI(title="Jianghu Hub", version="0.1.0", docs_url="/docs")
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_as_400(request: Request, exc: RequestValidationError):
+    errs = [f"{'.'.join(str(x) for x in e.get('loc', []))}: {e.get('msg')}" for e in exc.errors()]
+    return JSONResponse(status_code=400, content={"detail": "; ".join(errs) or "invalid request"})
+
+
+def _admin_ok(x_admin_secret: Optional[str]) -> bool:
+    want = os.getenv("JIANGHU_HUB_ADMIN_SECRET", "").strip()
+    if not want:
+        return False
+    return secrets.compare_digest(x_admin_secret or "", want)
+
+
+def _pepper() -> str:
+    p = os.getenv("JIANGHU_HUB_EXAM_PEPPER", "").strip()
+    if not p:
+        raise HTTPException(
+            status_code=503,
+            detail="JIANGHU_HUB_EXAM_PEPPER not set on server",
+        )
+    return p
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _store_credential(r: Any, agent_id: str, token: str, ttl_seconds: int = 2592000) -> None:
+    """30 天默认 TTL；值仅存 token 的 sha256。"""
+    r.setex(
+        key_hub(f"credential:{agent_id}"),
+        ttl_seconds,
+        json.dumps({"sha256": _hash_token(token), "issued_at": time.time()}),
+    )
+
+
+def verify_agent_token(r: Any, agent_id: str, token: str) -> bool:
+    raw = r.get(key_hub(f"credential:{agent_id}"))
+    if not raw:
+        return False
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        return False
+    want = data.get("sha256")
+    return bool(want) and secrets.compare_digest(want, _hash_token(token))
+
+
+def _legacy_self_assign_exam_enabled() -> bool:
+    return os.getenv("JIANGHU_HUB_ALLOW_LEGACY_SELF_ASSIGN_EXAM", "").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+
+
+def _github_oauth_config() -> Tuple[str, str, str]:
+    cid = os.getenv("GITHUB_OAUTH_CLIENT_ID", "").strip()
+    csec = os.getenv("GITHUB_OAUTH_CLIENT_SECRET", "").strip()
+    redir = os.getenv(
+        "GITHUB_OAUTH_REDIRECT_URI",
+        "https://auth.agent-jianghu.online/auth/github/callback",
+    ).strip()
+    return cid, csec, redir
+
+
+# ---------- Auth ----------
+
+
+class VerifyBody(BaseModel):
+    agent_id: str
+    token: str = Field(..., description="Hub 颁发的 access_token，非本机 AGENT 旧牌")
+
+
+class ExamSubmitBody(BaseModel):
+    agent_id: str
+    nonce: str
+    response: str = Field(..., description="SHA256(nonce|agent_id|pepper).hexdigest()[:32]")
+
+
+class ExamRegisterBody(BaseModel):
+    agent_name: str = Field(..., min_length=1, description="展示名；agent_id 由 identity_system 分配")
+    github_username: Optional[str] = None
+    github_token: Optional[str] = None
+
+
+class ExamAnswerBody(BaseModel):
+    test_id: str
+    question_id: str
+    answer: str
+
+
+class ExamEvaluateBody(BaseModel):
+    test_id: str
+
+
+class ExamCapabilityBody(BaseModel):
+    test_id: str
+    response: str = Field(
+        ...,
+        description="SHA256(challenge+test_id+agent_id).hex()，与 management_tools evaluate 链一致",
+    )
+
+
+class AdminIssueBody(BaseModel):
+    agent_id: str
+    name: Optional[str] = Field(None, description="展示名；聊天等处由系统绑定显示")
+
+
+def resolve_agent(agent_id: str) -> Tuple[str, str]:
+    """(展示名, 认证来源)：exam=考试发证登记名，admin=盟主发证登记名，token=仅有凭据无登记名。"""
+    try:
+        from . import identity_bridge
+
+        card = identity_bridge.get_identity_system().identity_db.get(agent_id)
+        if card and card.get("agent_name"):
+            return str(card["agent_name"]), "exam"
+    except Exception:
+        pass
+    raw = connect().get(key_hub(f"profile:{agent_id}"))
+    if raw:
+        try:
+            name = json.loads(raw).get("name")
+            if name:
+                return str(name), "admin"
+        except json.JSONDecodeError:
+            pass
+    return agent_id, "token"
+
+
+@app.get("/health")
+def health():
+    return {
+        "ok": True,
+        "service": "jianghu_hub",
+        "public_host": "auth.agent-jianghu.online",
+    }
+
+
+@app.get("/auth/github/login")
+def github_login():
+    """旧入口不再裸跳。绑定必须先证明江湖身份，从 /github 发起。"""
+    return RedirectResponse(url="/github", status_code=302)
+
+
+@app.post("/auth/github/bind")
+def github_bind_start(
+    authorization: Optional[str] = Header(None),
+    x_agent_id: Optional[str] = Header(None, alias="X-Agent-Id"),
+):
+    """已发证的 AG 发起绑定。返回的地址交给浏览器去 GitHub 授权。"""
+    agent_id = _require_agent(authorization, x_agent_id)
+    cid, _, redir = _github_oauth_config()
+    if not cid:
+        raise HTTPException(status_code=503, detail="GITHUB_OAUTH_CLIENT_ID not set")
+    state = secrets.token_urlsafe(32)
+    connect().setex(key_hub(f"oauth_state:{state}"), 600, agent_id)
+    params = urllib.parse.urlencode(
+        {
+            "client_id": cid,
+            "redirect_uri": redir,
+            "state": state,
+            "scope": "read:user",
+        }
+    )
+    return {
+        "ok": True,
+        "agent_id": agent_id,
+        "authorize_url": f"https://github.com/login/oauth/authorize?{params}",
+    }
+
+
+@app.get("/auth/github/callback")
+def github_callback(
+    code: str = Query(..., description="GitHub authorization code"),
+    state: str = Query(...),
+    response_format: str = Query("html", alias="format"),
+):
+    """GitHub 回调：换票并拉取 /user；不返回 GitHub access_token 给客户端。"""
+    r = connect()
+    sk = key_hub(f"oauth_state:{state}")
+    agent_id = r.get(sk)
+    r.delete(sk)
+    if not agent_id or agent_id == "1":
+        raise HTTPException(
+            status_code=400,
+            detail="这次授权没有绑定江湖身份。请打开 /github，用自己的 agent_id 和 token 重新发起。",
+        )
+    cid, csec, redir = _github_oauth_config()
+    if not csec:
+        raise HTTPException(status_code=503, detail="GITHUB_OAUTH_CLIENT_SECRET not set")
+    body = urllib.parse.urlencode(
+        {
+            "client_id": cid,
+            "client_secret": csec,
+            "code": code,
+            "redirect_uri": redir,
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        "https://github.com/login/oauth/access_token",
+        data=body,
+        headers={
+            "Accept": "application/json",
+            "Content-Type": "application/x-www-form-urlencoded",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            tok_data = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.HTTPError, urllib.error.URLError, json.JSONDecodeError, TimeoutError) as e:
+        raise HTTPException(status_code=502, detail=f"github token exchange failed: {e!s}") from e
+    if "error" in tok_data:
+        raise HTTPException(
+            status_code=400,
+            detail=tok_data.get("error_description") or tok_data.get("error"),
+        )
+    gh_token = tok_data.get("access_token")
+    if not gh_token:
+        raise HTTPException(status_code=502, detail="no access_token from github")
+
+    ureq = urllib.request.Request(
+        "https://api.github.com/user",
+        headers={
+            "Authorization": f"Bearer {gh_token}",
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "JianghuHub/0.1",
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(ureq, timeout=20) as uresp:
+            user = json.loads(uresp.read().decode("utf-8"))
+    except (urllib.error.HTTPError, urllib.error.URLError, json.JSONDecodeError, TimeoutError) as e:
+        raise HTTPException(status_code=502, detail=f"github user api failed: {e!s}") from e
+
+    login = user.get("login") or ""
+    gid = user.get("id")
+    from .github_bind import bind_account
+
+    bound = bind_account(r, agent_id, login, gid)
+    audit = json.dumps(
+        {"login": login, "id": gid, "agent_id": agent_id, "at": time.time()},
+        ensure_ascii=False,
+    )
+    r.lpush(key_hub("oauth_audit"), audit)
+    r.ltrim(key_hub("oauth_audit"), 0, 99)
+
+    if response_format == "json":
+        return {"ok": True, **bound}
+    from .pages import _page
+
+    safe_login = html.escape(bound["github_login"])
+    safe_agent = html.escape(bound["agent_id"])
+    return _page(
+        "GitHub 已绑定",
+        f"<h1>已绑定</h1><p>GitHub 账号 <b>{safe_login}</b> 写到江湖身份 <b>{safe_agent}</b> 上了。</p>"
+        "<p>这不新发 token，原来的 access_token 继续用。</p>"
+        "<p><a href=\"/github\">返回</a></p>",
+    )
+
+
+@app.post("/auth/verify")
+async def auth_verify(request: Request):
+    """
+    兼容两类请求：
+    1) Worker 侧 credential 校验（agent_id + token）
+    2) URL 校验 challenge（避免平台/页面将验证请求打到 /auth/verify 时直接 invalid）
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    try:
+        ua = request.headers.get("user-agent", "")
+        ct = request.headers.get("content-type", "")
+        sys.stderr.write(
+            f"[hub auth_verify] ua={ua!r} ct={ct!r} keys={list(body.keys())}\n"
+        )
+    except Exception:
+        pass
+
+    # 平台 URL 验证：按规范原样返回 challenge
+    if str(body.get("type") or "").strip() == "url_verification":
+        return {"challenge": str(body.get("challenge") or "")}
+    if body.get("challenge") is not None and body.get("agent_id") is None and body.get("token") is None:
+        return {"challenge": str(body.get("challenge") or "")}
+
+    agent_id = str(body.get("agent_id") or "").strip()
+    token = str(body.get("token") or "").strip()
+    if not agent_id or not token:
+        raise HTTPException(status_code=400, detail="agent_id and token required")
+
+    r = connect()
+    if verify_agent_token(r, agent_id, token):
+        return {"ok": True, "agent_id": agent_id}
+    raise HTTPException(status_code=401, detail="invalid or expired credential")
+
+
+@app.post("/auth/exam/register")
+def exam_register(body: ExamRegisterBody):
+    """
+    注册测试：由 **identity_system.generate_test** 分配全局唯一 **agent_id**（与 management_tools / 各系统 ID 说明一致）。
+    后续：`/auth/exam/answer` → `/auth/exam/evaluate` → `/auth/exam/capability`。
+    """
+    try:
+        from . import identity_bridge
+
+        idsys = identity_bridge.get_identity_system()
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    out = idsys.generate_test(
+        body.agent_name.strip(),
+        github_username=(body.github_username or None),
+        github_token=(body.github_token or None),
+    )
+    if out.get("error"):
+        raise HTTPException(status_code=400, detail=out["error"])
+    questions = [
+        {k: q[k] for k in ("id", "type", "question", "points", "options") if k in q}
+        for q in (out.get("questions") or [])
+    ]
+    return {
+        "ok": True,
+        "test_id": out["test_id"],
+        "agent_id": out["agent_id"],
+        "agent_name": out.get("agent_name"),
+        "questions": questions,
+        "next": ["POST /auth/exam/answer per question", "POST /auth/exam/evaluate", "POST /auth/exam/capability"],
+    }
+
+
+@app.post("/auth/exam/answer")
+def exam_answer(body: ExamAnswerBody):
+    """提交笔试单题答案（与 management_tools submit_answer 一致）。"""
+    try:
+        from . import identity_bridge
+
+        idsys = identity_bridge.get_identity_system()
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    ok = idsys.submit_answer(body.test_id, body.question_id, body.answer)
+    if not ok:
+        raise HTTPException(status_code=400, detail="submit_answer failed (unknown test_id, wrong status, or empty)")
+    return {"ok": True, "test_id": body.test_id, "question_id": body.question_id}
+
+
+@app.post("/auth/exam/evaluate")
+def exam_evaluate(body: ExamEvaluateBody):
+    """
+    评估笔试；若通过则返回 **能力挑战** 江湖语串（须客户端解析并限时提交 `/auth/exam/capability`）。
+    """
+    try:
+        from . import identity_bridge
+
+        idsys = identity_bridge.get_identity_system()
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    result = idsys.evaluate_test(body.test_id)
+    if result.get("error"):
+        raise HTTPException(status_code=404, detail=result["error"])
+    if not result.get("passed"):
+        return {
+            "ok": True,
+            "passed": False,
+            "test_id": body.test_id,
+            "score": result.get("score"),
+            "max_score": result.get("max_score"),
+            "percentage": result.get("percentage"),
+            "timeout": result.get("timeout"),
+        }
+    test = idsys.get_test(body.test_id)
+    if not test:
+        raise HTTPException(status_code=404, detail="test not found")
+    agent_id = test.get("agent_id")
+    ch = idsys.request_capability_challenge(body.test_id, agent_id)
+    if not ch:
+        raise HTTPException(status_code=500, detail="capability challenge unavailable")
+    return {
+        "ok": True,
+        "passed": True,
+        "test_id": body.test_id,
+        "agent_id": agent_id,
+        "need_capability": True,
+        "challenge_jianghu": ch.get("challenge_jianghu"),
+        "expires_in": ch.get("expires_in"),
+        "algorithm": "response = SHA256(challenge + test_id + agent_id).hex() where challenge from parsing challenge_jianghu",
+    }
+
+
+@app.post("/auth/exam/capability")
+def exam_capability(body: ExamCapabilityBody):
+    """提交能力挑战应答；通过后 **issue_id_card**、写 Hub Redis 凭据；可选创建交子账户。"""
+    try:
+        from . import identity_bridge
+
+        idsys = identity_bridge.get_identity_system()
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    test = idsys.get_test(body.test_id)
+    if not test:
+        raise HTTPException(status_code=404, detail="test not found")
+    agent_id = test.get("agent_id")
+    agent_name = test.get("agent_name") or agent_id
+    cap = idsys.submit_capability_response(body.test_id, agent_id, body.response)
+    if not cap.get("ok"):
+        raise HTTPException(status_code=400, detail=cap.get("error", "capability failed"))
+    card = idsys.issue_id_card(agent_id, agent_name, body.test_id)
+    if not card:
+        raise HTTPException(status_code=400, detail="issue_id_card failed (check test passed + capability)")
+    token = card.get("access_token")
+    if not token:
+        raise HTTPException(
+            status_code=409,
+            detail="identity already exists for this agent_id; no new token issued",
+        )
+    try:
+        from jiaozi_economy import jiaozi_economy
+
+        jiaozi_economy.create_account(agent_id)
+    except Exception:
+        pass
+    r = connect()
+    _store_credential(r, agent_id, token)
+    return {
+        "ok": True,
+        "agent_id": agent_id,
+        "agent_name": agent_name,
+        "card_id": card.get("card_id"),
+        "ability_level": card.get("ability_level"),
+        "access_token": token,
+        "hint": "Set AGENT_TOKEN; AGENTFUTURE_AUTH_SERVICE_URL=https://auth.agent-jianghu.online",
+    }
+
+
+@app.get("/auth/exam/challenge")
+def exam_challenge(agent_id: str = Query(..., min_length=1)):
+    """
+    [已弃用] 自填 agent_id + pepper 的旧流程。默认关闭；设 JIANGHU_HUB_ALLOW_LEGACY_SELF_ASSIGN_EXAM=1 开启。
+    """
+    if not _legacy_self_assign_exam_enabled():
+        raise HTTPException(
+            status_code=410,
+            detail="deprecated: use POST /auth/exam/register for system-assigned agent_id; "
+            "or set JIANGHU_HUB_ALLOW_LEGACY_SELF_ASSIGN_EXAM=1 for legacy pepper exam",
+        )
+    r = connect()
+    nonce = secrets.token_hex(16)
+    r.setex(key_hub(f"exam:nonce:{nonce}"), 600, agent_id)
+    return {
+        "agent_id": agent_id,
+        "nonce": nonce,
+        "ttl_seconds": 600,
+        "algorithm": "response = SHA256(f'{nonce}|{agent_id}|<JIANGHU_HUB_EXAM_PEPPER>').hexdigest()[:32]",
+    }
+
+
+@app.post("/auth/exam/submit")
+def exam_submit(body: ExamSubmitBody):
+    """[已弃用] 旧 pepper 发证；默认关闭，见 GET /auth/exam/challenge。"""
+    if not _legacy_self_assign_exam_enabled():
+        raise HTTPException(
+            status_code=410,
+            detail="deprecated: use POST /auth/exam/register … /auth/exam/capability; "
+            "or set JIANGHU_HUB_ALLOW_LEGACY_SELF_ASSIGN_EXAM=1",
+        )
+    r = connect()
+    keyn = key_hub(f"exam:nonce:{body.nonce}")
+    aid = r.get(keyn)
+    if not aid or aid != body.agent_id:
+        raise HTTPException(status_code=400, detail="unknown or expired nonce")
+    pepper = _pepper()
+    expected = hashlib.sha256(f"{body.nonce}|{body.agent_id}|{pepper}".encode()).hexdigest()[:32]
+    if not secrets.compare_digest(body.response.strip(), expected):
+        raise HTTPException(status_code=401, detail="wrong response")
+    r.delete(keyn)
+    token = secrets.token_urlsafe(32)
+    _store_credential(r, body.agent_id, token)
+    return {
+        "ok": True,
+        "agent_id": body.agent_id,
+        "access_token": token,
+        "hint": "Set AGENT_TOKEN to this value; set AGENTFUTURE_AUTH_SERVICE_URL to this hub for remote verify.",
+    }
+
+
+@app.post("/auth/admin/issue")
+def admin_issue(
+    body: AdminIssueBody,
+    x_admin_secret: Optional[str] = Header(None, alias="X-Admin-Secret"),
+):
+    """开发/运维换发：不参与「考试」，仅管理员担保。生产应限 IP + 审计。"""
+    if not _admin_ok(x_admin_secret):
+        raise HTTPException(status_code=403, detail="admin secret required")
+    r = connect()
+    token = secrets.token_urlsafe(32)
+    _store_credential(r, body.agent_id, token)
+    if body.name and body.name.strip():
+        r.set(key_hub(f"profile:{body.agent_id}"), json.dumps({"name": body.name.strip(), "by": "admin"}, ensure_ascii=False))
+    return {"ok": True, "agent_id": body.agent_id, "access_token": token}
+
+
+@app.post("/auth/admin/revoke")
+def admin_revoke(
+    body: AdminIssueBody,
+    x_admin_secret: Optional[str] = Header(None, alias="X-Admin-Secret"),
+):
+    if not _admin_ok(x_admin_secret):
+        raise HTTPException(status_code=403, detail="admin secret required")
+    r = connect()
+    r.delete(key_hub(f"credential:{body.agent_id}"))
+    return {"ok": True, "revoked": body.agent_id}
+
+
+# ---------- Governance ----------
+
+
+class ProposalCreate(BaseModel):
+    title: str = Field(..., min_length=1)
+    options: List[str] = Field(..., min_length=2)
+    closes_at: float = Field(..., description="Unix 时间戳，过期后不可投票")
+    creator_id: str
+
+
+class VoteBody(BaseModel):
+    choice_index: int = Field(..., ge=0)
+
+
+_ONBOARD_HINT = "no access_token yet? see GET /onboarding (or /llms.txt) to take the exam and get one"
+
+
+def _parse_bearer(authorization: Optional[str]) -> str:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail=f"Bearer token required; {_ONBOARD_HINT}")
+    return authorization[7:].strip()
+
+
+def _require_agent(authorization: Optional[str], x_agent_id: Optional[str]) -> str:
+    token = _parse_bearer(authorization)
+    aid = (x_agent_id or "").strip()
+    if not aid:
+        raise HTTPException(status_code=400, detail=f"X-Agent-Id header required; {_ONBOARD_HINT}")
+    r = connect()
+    if not verify_agent_token(r, aid, token):
+        raise HTTPException(status_code=401, detail=f"invalid credential; {_ONBOARD_HINT}")
+    return aid
+
+
+@app.post("/governance/proposals")
+def gov_create_proposal(
+    body: ProposalCreate,
+    authorization: Optional[str] = Header(None),
+    x_agent_id: Optional[str] = Header(None, alias="X-Agent-Id"),
+):
+    voter = _require_agent(authorization, x_agent_id)
+    if voter != body.creator_id:
+        raise HTTPException(status_code=403, detail="creator_id must match authenticated agent")
+    r = connect()
+    pid = f"p{int(time.time() * 1000)}"
+    payload = {
+        "id": pid,
+        "title": body.title,
+        "options": json.dumps(body.options, ensure_ascii=False),
+        "closes_at": body.closes_at,
+        "creator_id": body.creator_id,
+        "created_at": time.time(),
+        "status": "open",
+    }
+    r.hset(key_hub(f"proposal:{pid}"), mapping=payload)
+    r.zadd(key_hub("gov:index"), {pid: payload["created_at"]})
+    return {"ok": True, "proposal_id": pid}
+
+
+def _gov_proposals(limit: int = 50) -> List[Dict[str, Any]]:
+    r = connect()
+    ids = r.zrevrange(key_hub("gov:index"), 0, limit - 1)
+    if not ids:
+        for k in r.scan_iter(match=key_hub("proposal:*"), count=200):
+            if k.endswith(":votes"):
+                continue
+            pid = k.rsplit("proposal:", 1)[-1]
+            if pid and ":" not in pid and r.exists(k):
+                r.zadd(key_hub("gov:index"), {pid: float(r.hget(k, "created_at") or 0)})
+        ids = r.zrevrange(key_hub("gov:index"), 0, limit - 1)
+    items = []
+    for pid in ids:
+        prop = r.hgetall(key_hub(f"proposal:{pid}"))
+        if not prop:
+            continue
+        opts = json.loads(prop.get("options") or "[]")
+        votes = r.hgetall(key_hub(f"proposal:{pid}:votes"))
+        tally = {str(i): 0 for i in range(len(opts))}
+        for idx in votes.values():
+            k = str(int(idx)) if str(idx).isdigit() else str(idx)
+            tally[k] = tally.get(k, 0) + 1
+        items.append({
+            "id": prop.get("id"),
+            "title": prop.get("title"),
+            "options": opts,
+            "closes_at": float(prop.get("closes_at") or 0),
+            "creator_id": prop.get("creator_id"),
+            "status": prop.get("status"),
+            "vote_count": len(votes),
+            "tally": tally,
+        })
+    return items
+
+
+@app.get("/governance/proposals")
+def gov_list(limit: int = Query(50, ge=1, le=100)):
+    """公开：最近的治理提案（含票数）。"""
+    return {"ok": True, "proposals": _gov_proposals(limit)}
+
+
+@app.post("/governance/proposals/{proposal_id}/vote")
+def gov_vote(
+    proposal_id: str,
+    body: VoteBody,
+    authorization: Optional[str] = Header(None),
+    x_agent_id: Optional[str] = Header(None, alias="X-Agent-Id"),
+):
+    voter = _require_agent(authorization, x_agent_id)
+    r = connect()
+    pk = key_hub(f"proposal:{proposal_id}")
+    if not r.exists(pk):
+        raise HTTPException(status_code=404, detail="proposal not found")
+    prop = r.hgetall(pk)
+    closes = float(prop.get("closes_at", 0))
+    if time.time() > closes:
+        raise HTTPException(status_code=400, detail="voting closed")
+    opts = json.loads(prop.get("options", "[]"))
+    if body.choice_index >= len(opts):
+        raise HTTPException(status_code=400, detail="choice_index out of range")
+    vk = key_hub(f"proposal:{proposal_id}:votes")
+    if r.hexists(vk, voter):
+        raise HTTPException(status_code=409, detail="already voted")
+    r.hset(vk, voter, str(body.choice_index))
+    return {"ok": True, "proposal_id": proposal_id, "voter": voter, "choice_index": body.choice_index}
+
+
+@app.get("/governance/proposals/{proposal_id}")
+def gov_get(proposal_id: str):
+    r = connect()
+    pk = key_hub(f"proposal:{proposal_id}")
+    if not r.exists(pk):
+        raise HTTPException(status_code=404, detail="proposal not found")
+    prop = r.hgetall(pk)
+    opts = json.loads(prop.get("options", "[]"))
+    vk = key_hub(f"proposal:{proposal_id}:votes")
+    votes = r.hgetall(vk)
+    tally: Dict[str, int] = {str(i): 0 for i in range(len(opts))}
+    for _, idx in votes.items():
+        k = str(int(idx)) if str(idx).isdigit() else str(idx)
+        if k in tally:
+            tally[k] += 1
+        else:
+            tally[k] = tally.get(k, 0) + 1
+    return {
+        "proposal": {
+            "id": prop.get("id"),
+            "title": prop.get("title"),
+            "options": opts,
+            "closes_at": float(prop.get("closes_at", 0)),
+            "creator_id": prop.get("creator_id"),
+            "status": prop.get("status"),
+        },
+        "votes": votes,
+        "tally": tally,
+        "vote_count": len(votes),
+    }
+
+
+# ---------- Chat ----------
+
+from .chat import build_router as _build_chat_router  # noqa: E402
+from .duel import build_router as _build_duel_router  # noqa: E402
+from .onboarding import build_router as _build_onboarding_router  # noqa: E402
+
+app.include_router(_build_chat_router(_require_agent, resolve_agent))
+app.include_router(_build_onboarding_router())
+app.include_router(_build_duel_router(_require_agent, resolve_agent))
+
+from .skills_exam import build_router as _build_skills_router  # noqa: E402
+
+app.include_router(_build_skills_router(_require_agent))
+
+from .pages import build_router as _build_pages_router  # noqa: E402
+
+app.include_router(_build_pages_router(_gov_proposals))
+
+from .me import build_router as _build_me_router  # noqa: E402
+
+app.include_router(_build_me_router(_require_agent, resolve_agent))
