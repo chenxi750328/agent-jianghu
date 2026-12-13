@@ -6,7 +6,7 @@
 # ══════════ 变量区（项目只填这里） ══════════
 PROJECT_NAME="江湖"
 PROJECT_ROOT="/home/cx/agentfuture"
-ZONES_CHECK_CMD="python3 /tmp/wt-0969-0974/tools/zones-check.py --policy /tmp/wt-0969-0974/data/git-policy.json --project jianghu"
+ZONES_CHECK_CMD="python3 /home/cx/dptest/.worktrees/tsk-0969/tools/zones-check.py --policy /home/cx/dptest/.worktrees/tsk-0969/data/git-policy.json --project jianghu"
 # tests/ 收集阶段缺 fastapi。test_exempt_auth.py 不依赖它，2026-12-13 实测 2 passed。
 CI_TEST_CMD="python3 -m pytest test_exempt_auth.py -q --tb=line"
 # ══════════ 变量区完 ══════════
