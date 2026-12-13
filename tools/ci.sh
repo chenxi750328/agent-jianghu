@@ -11,7 +11,7 @@ ZONES_CHECK_CMD=""
 PROD_VERSION_CMD=""
 # tests/ 收集阶段缺 fastapi。test_exempt_auth.py 不依赖它，2026-12-13 实测 2 passed。
 # tests/ 里三份旧用例收集阶段缺 fastapi。本提交内测 identity_bridge.agentfuture_root。
-CI_TEST_CMD="python3 -m pytest tests/unit/test_identity_bridge_root.py -q --tb=line"
+CI_TEST_CMD="python3 -m pytest tests/unit/test_identity_bridge_root.py -q --tb=line && bash tools/_test-ci.sh"
 # ══════════ 变量区完 ══════════
 
 
