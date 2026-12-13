@@ -8,11 +8,14 @@ PROJECT_NAME="江湖"
 PROJECT_ROOT="/home/cx/agentfuture"
 ZONES_CHECK_CMD="python3 /home/cx/dptest/.worktrees/tsk-0969/tools/zones-check.py --policy /home/cx/dptest/.worktrees/tsk-0969/data/git-policy.json --project jianghu"
 # tests/ 收集阶段缺 fastapi。test_exempt_auth.py 不依赖它，2026-12-13 实测 2 passed。
-CI_TEST_CMD="python3 -m pytest test_exempt_auth.py -q --tb=line"
+# tests/ 里三份旧用例收集阶段缺 fastapi。本提交内测 identity_bridge.agentfuture_root。
+CI_TEST_CMD="python3 -m pytest tests/unit/test_identity_bridge_root.py -q --tb=line"
 # ══════════ 变量区完 ══════════
 
 set -uo pipefail
-cd "$PROJECT_ROOT" 2>/dev/null || { echo "❌ PROJECT_ROOT 不存在: $PROJECT_ROOT"; exit 1; }
+# 测本提交，不测 PROJECT_ROOT 上未入库的文件。
+CI_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$CI_ROOT" || exit 1
 pass=0; fail=0
 run(){ local name="$1"; shift
   if out=$("$@" 2>&1); then echo "  ✅ $name"; pass=$((pass+1))
@@ -20,7 +23,7 @@ run(){ local name="$1"; shift
 }
 skip(){ echo "  ⚠️  $1 ⇒ 【无自动检查·待补】"; }
 
-echo "=== CI[$PROJECT_NAME] $(date '+%F %T') root=$PROJECT_ROOT ==="
+echo "=== CI[$PROJECT_NAME] $(date '+%F %T') ci_root=$CI_ROOT live=$PROJECT_ROOT ==="
 
 echo "[1] 静态检查（语法）"
 run "Python 语法（tools/*.py scripts/*.py）" bash -c 'n=0; for f in tools/*.py scripts/*.py; do [ -f "$f" ] || continue; n=$((n+1)); python3 -c "import ast,sys;ast.parse(open(sys.argv[1]).read())" "$f" || exit 1; done; echo "checked=$n"'
