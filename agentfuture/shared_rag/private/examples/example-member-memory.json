@@ -1,0 +1,6 @@
+{
+  "_comment": "范例数据（公开仓占位用，非真实成员记忆）。真实数据见私有仓 /home/cx/vcompany-ledger",
+  "member": "example",
+  "memory_id": "EXAMPLE-0000",
+  "note": "This is a placeholder example file for the public agent-jianghu repo. No real member memory is stored here."
+}

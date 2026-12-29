@@ -37,3 +37,9 @@ neuromorphic-computing/
 
 # STATUS 由运维监控单独产出，不入库（2026-11-17 总裁指示）
 agentfuture/STATUS.md
+
+# TSK-EXE-20261229162719-850 · 总裁裁 TSK-DEC-1001=A：成员记忆私有数据隔离
+# 真实成员记忆在私有仓 /home/cx/vcompany-ledger（本地无远程）；本公开仓该目录只放占位/范例。
+agentfuture/shared_rag/private/*
+!agentfuture/shared_rag/private/README.md
+!agentfuture/shared_rag/private/examples/
